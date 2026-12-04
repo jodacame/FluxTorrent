@@ -111,6 +111,8 @@ export function SettingsView() {
           </Group>
 
           <Group title={t("settings.network")}>
+            <NumField label={t("settings.btPort")} help={t("settings.btPortHelp")} value={s.net.btPort}
+              onChange={(v) => setS({ ...s, net: { ...s.net, btPort: v } })} />
             <NumField label={t("settings.downLimit")} help={t("settings.downLimitHelp")} value={s.net.downKbps}
               onChange={(v) => setS({ ...s, net: { ...s.net, downKbps: v } })} />
             <NumField label={t("settings.upLimit")} help={t("settings.upLimitHelp")} value={s.net.upKbps}

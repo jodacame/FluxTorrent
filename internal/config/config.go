@@ -305,7 +305,7 @@ func normalize(cfg *Settings) {
 	if cfg.Net.ListenPort == 0 {
 		cfg.Net.ListenPort = 7001
 	}
-	if cfg.Net.BTPort == 0 {
+	if cfg.Net.BTPort < 1 || cfg.Net.BTPort > 65535 {
 		cfg.Net.BTPort = 42069
 	}
 	if cfg.Net.MaxConns < 1 {
