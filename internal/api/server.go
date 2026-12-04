@@ -297,12 +297,31 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid settings body")
 		return
 	}
+	oldCfg := s.store.Get()
 	if err := s.store.Put(cfg); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.eng.ApplyRateLimits(s.store.Get().Net) // hot-apply speed caps (SPEC §6.3)
-	writeJSON(w, http.StatusOK, s.store.Get())
+	newCfg := s.store.Get()
+	s.eng.ApplyRateLimits(newCfg.Net) // hot-apply speed caps (SPEC §6.3)
+	if clientNetChanged(oldCfg.Net, newCfg.Net) {
+		if err := s.eng.ReloadClient(); err != nil {
+			_ = s.store.Put(oldCfg)
+			_ = s.eng.ReloadClient()
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, newCfg)
+}
+
+func clientNetChanged(a, b config.Net) bool {
+	return a.BTPort != b.BTPort ||
+		a.DHT != b.DHT ||
+		a.MaxConns != b.MaxConns ||
+		a.EncryptHeaders != b.EncryptHeaders ||
+		a.IPv6 != b.IPv6 ||
+		a.UTP != b.UTP
 }
 
 func (s *Server) getRules(w http.ResponseWriter, r *http.Request) {

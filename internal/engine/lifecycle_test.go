@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -197,5 +198,48 @@ func TestLockHashReleasesEntries(t *testing.T) {
 	eng.hashMu.Unlock()
 	if n != 0 {
 		t.Fatalf("hashLocks retained %d entries, want 0", n)
+	}
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
+}
+
+func TestReloadClientUpdatesPortAndPreservesTorrents(t *testing.T) {
+	eng := newTestEngine(t)
+	link := serveTorrent(t)
+
+	res, err := eng.Add(context.Background(), link)
+	if err != nil {
+		t.Fatalf("add torrent: %v", err)
+	}
+
+	newPort := freePort(t)
+	if newPort == eng.LocalPort() {
+		newPort = freePort(t)
+	}
+
+	cfg := eng.store.Get()
+	cfg.Net.BTPort = newPort
+	if err := eng.store.Put(cfg); err != nil {
+		t.Fatalf("put settings: %v", err)
+	}
+	if err := eng.ReloadClient(); err != nil {
+		t.Fatalf("reload client: %v", err)
+	}
+
+	if got := eng.LocalPort(); got != newPort {
+		t.Fatalf("LocalPort() = %d, want %d", got, newPort)
+	}
+	list := eng.List()
+	if len(list) != 1 || list[0].Hash != res.Hash {
+		t.Fatalf("List() after reload = %+v, want hash %s", list, res.Hash)
 	}
 }
