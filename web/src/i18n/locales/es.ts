@@ -200,7 +200,7 @@ export const es: Dict = {
   "settings.languageHelp": "Idioma de la interfaz.",
   "settings.network": "Red y velocidad",
   "settings.btPort": "Puerto BitTorrent",
-  "settings.btPortHelp": "Puerto TCP/UDP para conexiones BitTorrent entrantes (por defecto 42069). Se aplica al reiniciar.",
+  "settings.btPortHelp": "Puerto TCP/UDP para conexiones BitTorrent entrantes (por defecto 42069). Se aplica al instante.",
   "settings.downLimit": "Límite de bajada (KB/s)",
   "settings.downLimitHelp": "Velocidad máxima de descarga. 0 = sin límite.",
   "settings.upLimit": "Límite de subida (KB/s)",

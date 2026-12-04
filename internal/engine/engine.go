@@ -191,9 +191,11 @@ func (m *managed) removeClient(id int64) {
 
 // Engine is the torrent engine façade.
 type Engine struct {
-	cl    *torrent.Client
-	store *config.Store
-	ram   *ramStore
+	clMu     sync.RWMutex
+	reloadMu sync.Mutex
+	cl       *torrent.Client
+	store    *config.Store
+	ram      *ramStore
 
 	// disk storage is created lazily so a pure-RAM setup never touches the disk
 	// path (no piece-completion db in /downloads). Created on first disk torrent.
@@ -212,10 +214,7 @@ type Engine struct {
 	hashLocks map[string]*hashLock
 }
 
-// New builds the anacrolix client from settings and returns an Engine.
-func New(store *config.Store) (*Engine, error) {
-	cfg := store.Get()
-
+func newTorrentClient(cfg config.Settings, ram *ramStore, downLimiter, upLimiter *rate.Limiter) (*torrent.Client, error) {
 	cc := torrent.NewDefaultClientConfig()
 	cc.ListenPort = cfg.Net.BTPort
 	cc.NoDHT = !cfg.Net.DHT
@@ -227,10 +226,9 @@ func New(store *config.Store) (*Engine, error) {
 	cc.DataDir = cfg.Cache.Path
 	// We always pass per-torrent storage; the RAM store is the default fallback so
 	// a pure-RAM setup never opens anything on disk.
-	ram := newRAMStore(int64(cfg.Cache.SizeMB) * 1 << 20)
 	cc.DefaultStorage = ram
 
-	// Advanced network options (SPEC §6.3). Client-level — applied at boot.
+	// Advanced network options (SPEC §6.3).
 	cc.DisableIPv6 = !cfg.Net.IPv6
 	cc.DisableUTP = !cfg.Net.UTP
 	cc.HeaderObfuscationPolicy = torrent.HeaderObfuscationPolicy{
@@ -248,15 +246,28 @@ func New(store *config.Store) (*Engine, error) {
 	cc.UpnpID = "qBittorrent/4.3.9"
 	cc.TotalHalfOpenConns = 500 // connect to many peers quickly
 
-	// Global rate limiters (runtime-adjustable via settings, SPEC §6.3).
-	downLimiter := rate.NewLimiter(rate.Inf, 1<<20)
-	upLimiter := rate.NewLimiter(rate.Inf, 1<<20)
 	cc.DownloadRateLimiter = downLimiter
 	cc.UploadRateLimiter = upLimiter
 
 	cl, err := torrent.NewClient(cc)
 	if err != nil {
 		return nil, fmt.Errorf("torrent client: %w", err)
+	}
+	return cl, nil
+}
+
+// New builds the anacrolix client from settings and returns an Engine.
+func New(store *config.Store) (*Engine, error) {
+	cfg := store.Get()
+
+	ram := newRAMStore(int64(cfg.Cache.SizeMB) * 1 << 20)
+	// Global rate limiters (runtime-adjustable via settings, SPEC §6.3).
+	downLimiter := rate.NewLimiter(rate.Inf, 1<<20)
+	upLimiter := rate.NewLimiter(rate.Inf, 1<<20)
+
+	cl, err := newTorrentClient(cfg, ram, downLimiter, upLimiter)
+	if err != nil {
+		return nil, err
 	}
 
 	e := &Engine{
@@ -314,6 +325,125 @@ func setLimiter(l *rate.Limiter, kbps int) {
 	l.SetBurst(burst)
 }
 
+func (e *Engine) client() *torrent.Client {
+	e.clMu.RLock()
+	defer e.clMu.RUnlock()
+	return e.cl
+}
+
+// LocalPort returns the actual BitTorrent port the underlying client is listening on.
+func (e *Engine) LocalPort() int {
+	return e.client().LocalPort()
+}
+
+// ReloadClient recreates the underlying anacrolix torrent.Client from the
+// current settings (e.g. after changing btPort or other client-level Net
+// options) and re-adds any active torrents without restarting the process.
+func (e *Engine) ReloadClient() error {
+	e.reloadMu.Lock()
+	defer e.reloadMu.Unlock()
+
+	type reloadItem struct {
+		hash          string
+		link          string
+		mode          string
+		spec          *torrent.TorrentSpec
+		keepSeed      bool
+		sRatio        float64
+		sMinutes      int
+		seedStartedAt time.Time
+		private       bool
+		baseUp        int64
+		baseDown      int64
+	}
+
+	e.mu.Lock()
+	var items []reloadItem
+	for h, m := range e.managed {
+		m.mu.Lock()
+		var spec *torrent.TorrentSpec
+		if m.t != nil && m.t.Info() != nil {
+			mi := m.t.Metainfo()
+			spec = &torrent.TorrentSpec{
+				InfoHash:    m.t.InfoHash(),
+				InfoBytes:   mi.InfoBytes,
+				DisplayName: m.t.Name(),
+				Trackers:    mi.UpvertedAnnounceList(),
+			}
+		}
+		var up, down int64
+		if m.t != nil {
+			st := m.t.Stats()
+			up = st.BytesWrittenData.Int64()
+			down = st.BytesReadData.Int64()
+		}
+		items = append(items, reloadItem{
+			hash:          h,
+			link:          m.link,
+			mode:          m.mode,
+			spec:          spec,
+			keepSeed:      m.keepSeed,
+			sRatio:        m.sRatio,
+			sMinutes:      m.sMinutes,
+			seedStartedAt: m.seedStartedAt,
+			private:       m.private,
+			baseUp:        m.baseUp + up,
+			baseDown:      m.baseDown + down,
+		})
+		m.mu.Unlock()
+		e.dropManaged(m)
+	}
+	e.managed = map[string]*managed{}
+	e.mu.Unlock()
+
+	oldCl := e.client()
+	if oldCl != nil {
+		oldCl.Close()
+	}
+
+	cfg := e.store.Get()
+	newCl, err := newTorrentClient(cfg, e.ram, e.downLimiter, e.upLimiter)
+	if err != nil {
+		return err
+	}
+
+	e.clMu.Lock()
+	e.cl = newCl
+	e.clMu.Unlock()
+
+	for _, it := range items {
+		if it.spec != nil {
+			it.spec.Storage = e.storageFor(it.mode)
+			t, _, err := newCl.AddTorrentSpec(it.spec)
+			if err != nil {
+				log.Printf("reload: re-add %s: %v", it.hash, err)
+				continue
+			}
+			m := &managed{
+				t: t, hash: it.hash, link: it.link, mode: it.mode,
+				addedAt: time.Now(), lastSampleT: time.Now(),
+				keepSeed: it.keepSeed, sRatio: it.sRatio, sMinutes: it.sMinutes,
+				seedStartedAt: it.seedStartedAt, private: it.private,
+				baseUp: it.baseUp, baseDown: it.baseDown,
+			}
+			if it.keepSeed {
+				t.DownloadAll()
+				m.downloadAllSet = true
+			}
+			e.mu.Lock()
+			e.managed[it.hash] = m
+			e.mu.Unlock()
+		} else if it.link != "" {
+			go func(link string) {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				_, _ = e.Add(ctx, link)
+			}(it.link)
+		}
+	}
+	return nil
+}
+
 // Close drops all torrents and shuts the client down (SPEC §9 graceful shutdown).
 func (e *Engine) Close() {
 	e.mu.Lock()
@@ -322,7 +452,9 @@ func (e *Engine) Close() {
 	}
 	e.managed = map[string]*managed{}
 	e.mu.Unlock()
-	e.cl.Close()
+	if cl := e.client(); cl != nil {
+		cl.Close()
+	}
 	if e.disk != nil {
 		_ = e.disk.Close()
 	}
@@ -394,7 +526,7 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 	}
 	spec.Storage = e.storageFor(mode)
 
-	t, _, err := e.cl.AddTorrentSpec(spec)
+	t, _, err := e.client().AddTorrentSpec(spec)
 	if err != nil {
 		return nil, err
 	}
@@ -421,7 +553,7 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 	if dec.KeepSeed && mode == "ram" {
 		t.Drop()
 		spec.Storage = e.storageFor("disk")
-		t, _, err = e.cl.AddTorrentSpec(spec)
+		t, _, err = e.client().AddTorrentSpec(spec)
 		if err != nil {
 			return nil, err
 		}
