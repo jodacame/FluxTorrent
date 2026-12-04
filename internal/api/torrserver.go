@@ -182,9 +182,9 @@ func (s *Server) tsStream(w http.ResponseWriter, r *http.Request) {
 	}
 	idx := tsIndex(q.Get("index"))
 
-	// Resolve the hash, adding the torrent if a magnet/infohash was given.
-	hash := link
-	if strings.HasPrefix(link, "magnet:") || len(link) != 40 {
+	// Resolve the hash, adding the torrent if not already active.
+	hash := strings.ToLower(link)
+	if _, ok := s.eng.Get(hash); !ok {
 		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 		defer cancel()
 		res, err := s.eng.Add(ctx, link)
