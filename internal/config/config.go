@@ -334,7 +334,6 @@ func normalize(cfg *Settings) {
 	}
 }
 
-// applyEnv overlays FT_* environment variables onto the config (boot only).
 // envOverride is one FT_* variable of the boot-time overlay: the settings
 // field it overrides (as its JSON path) and how it is applied. A variable that
 // is unset, empty or unparsable does nothing.
@@ -390,6 +389,7 @@ func EnvLocks() []EnvLock {
 	return locks
 }
 
+// applyEnv overlays FT_* environment variables onto the config (boot only).
 func applyEnv(cfg *Settings) {
 	for _, o := range envOverrides {
 		if raw := os.Getenv(o.env); raw != "" {
