@@ -55,6 +55,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /stream/{hash}/{index}", s.stream)
 
 	mux.HandleFunc("GET /api/settings", s.getSettings)
+	mux.HandleFunc("GET /api/settings/env", s.getSettingsEnv)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	mux.HandleFunc("GET /api/security", s.getSecurity)
 	mux.HandleFunc("PUT /api/security", s.putSecurity)
@@ -300,6 +301,13 @@ func mediaContentType(name string) string {
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.store.Get())
+}
+
+// getSettingsEnv lists the settings that FT_* variables override at every boot.
+// It is separate from GET /api/settings so that response keeps its exact shape,
+// and PUT never sees (or stores) it.
+func (s *Server) getSettingsEnv(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"locked": config.EnvLocks()})
 }
 
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {

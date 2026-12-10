@@ -3,7 +3,7 @@
 // Every control is a purpose-built wrapper so sections only describe *what* a
 // setting is (its unit, what 0 means, whether it needs a restart).
 import { useId } from "react";
-import { Loader2, RotateCcw, Save } from "lucide-react";
+import { Loader2, Lock, RotateCcw, Save } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -72,6 +72,19 @@ export function RestartBadge() {
   return <Badge variant="outline" className="font-normal text-muted-foreground">{t("settings.restartBadge")}</Badge>;
 }
 
+// EnvBadge marks a setting that an FT_* variable overrides at every boot: a
+// change here works until the next restart, then the variable wins again.
+export function EnvBadge({ env }: { env?: string }) {
+  const { t } = useI18n();
+  if (!env) return null;
+  return (
+    <Badge variant="outline" className="border-amber-500/40 font-normal text-amber-600 dark:text-amber-400"
+      title={t("settings.envLockedHelp", { env })}>
+      <Lock /> {t("settings.envLocked", { env })}
+    </Badge>
+  );
+}
+
 // NumberField is a number with its unit shown inside the input. `zeroLabel`
 // names what 0 means for this setting ("Unlimited", "Off"), shown next to it.
 export function NumberField({ label, help, value, unit, min = 0, step, zeroLabel, badge, onChange }: {
@@ -115,12 +128,12 @@ export function NumberField({ label, help, value, unit, min = 0, step, zeroLabel
   );
 }
 
-export function TextField({ label, help, value, placeholder, onChange }: {
-  label: string; help?: string; value: string; placeholder?: string; onChange: (v: string) => void;
+export function TextField({ label, help, value, placeholder, badge, onChange }: {
+  label: string; help?: string; value: string; placeholder?: string; badge?: React.ReactNode; onChange: (v: string) => void;
 }) {
   const id = useId();
   return (
-    <SettingRow label={label} help={help} htmlFor={id} stacked>
+    <SettingRow label={label} help={help} htmlFor={id} badge={badge} stacked>
       <Input id={id} value={value} placeholder={placeholder} spellCheck={false}
         onChange={(e) => onChange(e.target.value)} className="h-8 font-mono text-xs" />
     </SettingRow>

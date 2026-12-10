@@ -170,6 +170,9 @@ export const api = {
   remove: (hash: string, withFiles: boolean) =>
     fetch(`/api/torrents/${hash}${withFiles ? "?withFiles=true" : ""}`, { method: "DELETE" }),
   getSettings: () => fetch("/api/settings").then((r) => j<Settings>(r)),
+  // Settings that FT_* variables override at every boot (field = JSON path).
+  getSettingsEnv: () =>
+    fetch("/api/settings/env").then((r) => j<{ locked: { field: string; env: string }[] }>(r)),
   putSettings: (s: Settings) =>
     fetch("/api/settings", {
       method: "PUT",

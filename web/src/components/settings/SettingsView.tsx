@@ -58,6 +58,7 @@ export function SettingsView({ section: requested, onSection }: { section?: stri
   const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [securityDirty, setSecurityDirty] = useState(false);
+  const [locks, setLocks] = useState<Record<string, string>>({});
   const active: SectionId = isSection(requested) ? requested : "storage";
 
   const load = useCallback(() => {
@@ -67,6 +68,12 @@ export function SettingsView({ section: requested, onSection }: { section?: stri
       .catch(() => setLoadError(true));
   }, []);
   useEffect(load, [load]);
+  useEffect(() => {
+    // Optional information: without it the fields just show no lock badge.
+    api.getSettingsEnv()
+      .then(({ locked }) => setLocks(Object.fromEntries(locked.map((l) => [l.field, l.env]))))
+      .catch(() => {});
+  }, []);
 
   // Which sections hold unsaved changes of the settings document.
   const dirty = useMemo(() => {
@@ -125,7 +132,7 @@ export function SettingsView({ section: requested, onSection }: { section?: stri
                 <div className="h-48 animate-pulse rounded-xl border bg-card" />
               </div>
             ) : (
-              section.render?.({ s: draft, set: setDraft })
+              section.render?.({ s: draft, set: setDraft, locks })
             )}
 
             {section.id !== "security" && (

@@ -315,4 +315,6 @@ export const en: Dict = {
   "card.proxy": "Reverse proxy",
   "settings.loadError": "Couldn't load the settings.",
   "settings.retry": "Try again",
+  "settings.envLocked": "Set by {env}",
+  "settings.envLockedHelp": "The {env} environment variable sets this at every start. You can change it here, but it goes back to the variable's value after a restart. Remove the variable to manage it from here.",
 };

@@ -196,7 +196,9 @@ lives in `/config`, so private-tracker seeding continues across restarts.
 ## Configuration
 
 Everything is editable in the **Settings** screen (with a built-in help guide) and persisted to
-`/config`. It can also be booted from environment variables:
+`/config`. It can also be booted from environment variables. A variable that maps to a setting
+wins at **every** start: the Settings screen marks those fields "Set by FT_…", and a change made
+there only lasts until the next restart (remove the variable to manage it from the UI).
 
 | Env var | Default | Description |
 |---|---|---|
@@ -362,6 +364,7 @@ POST   /api/torrents/:hash/drop
 DELETE /api/torrents/:hash  (?withFiles=true)
 GET    /stream/:hash/:index → Range-capable video bytes  ← players
 GET/PUT /api/settings
+GET    /api/settings/env    → settings fixed by FT_* variables { locked:[{field,env}] }
 GET/PUT /api/rules
 WS     /api/events          → live { type:"stats", torrents:[…] }
 GET    /api/health

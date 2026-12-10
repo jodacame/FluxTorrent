@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/select";
 import {
   ChoiceCards,
+  EnvBadge,
   NumberField,
   RestartBadge,
   SettingRow,
@@ -30,14 +31,16 @@ import {
 export interface SectionProps {
   s: Settings;
   set: (next: Settings) => void;
+  // FT_* variable overriding a field, by JSON path ("cache.path" → "FT_CACHE_PATH").
+  locks: Record<string, string>;
 }
 
-export function StorageSection({ s, set }: SectionProps) {
+export function StorageSection({ s, set, locks }: SectionProps) {
   const { t } = useI18n();
   const cache = (patch: Partial<Settings["cache"]>) => set({ ...s, cache: { ...s.cache, ...patch } });
   return (
     <>
-      <SettingsCard title={t("card.cacheMode")}>
+      <SettingsCard title={t("card.cacheMode")} action={<EnvBadge env={locks["cache.mode"]} />}>
         <ChoiceCards
           label={t("card.cacheMode")}
           value={s.cache.mode === "disk" ? "disk" : "ram"}
@@ -51,13 +54,16 @@ export function StorageSection({ s, set }: SectionProps) {
 
       <SettingsCard title={t("card.memory")}>
         <NumberField label={t("settings.cacheSize")} help={t("settings.cacheSizeHelp")} unit={t("unit.mb")} min={1}
+          badge={<EnvBadge env={locks["cache.sizeMB"]} />}
           value={s.cache.sizeMB} onChange={(sizeMB) => cache({ sizeMB })} />
         <NumberField label={t("settings.readahead")} help={t("settings.readaheadHelp")} unit={t("unit.mb")}
+          badge={<EnvBadge env={locks["cache.readaheadMB"]} />}
           value={s.cache.readaheadMB} onChange={(readaheadMB) => cache({ readaheadMB })} />
       </SettingsCard>
 
       <SettingsCard title={t("card.diskFolder")}>
         <TextField label={t("settings.path")} help={t("settings.pathHelp")} value={s.cache.path}
+          badge={<EnvBadge env={locks["cache.path"]} />}
           onChange={(path) => cache({ path })} />
         <DiskUsage />
       </SettingsCard>

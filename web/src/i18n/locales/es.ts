@@ -316,4 +316,6 @@ export const es: Dict = {
   "card.proxy": "Proxy inverso",
   "settings.loadError": "No se pudieron cargar los ajustes.",
   "settings.retry": "Reintentar",
+  "settings.envLocked": "Fijado por {env}",
+  "settings.envLockedHelp": "La variable de entorno {env} fija este valor en cada arranque. Puedes cambiarlo aquí, pero vuelve al valor de la variable al reiniciar. Quita la variable para gestionarlo desde aquí.",
 };
