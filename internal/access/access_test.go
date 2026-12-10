@@ -74,11 +74,11 @@ func TestParseNetworksLimit(t *testing.T) {
 func TestNetworksContains(t *testing.T) {
 	n := mustParse(t, "192.168.1.0/24", "2001:db8::/32")
 	cases := map[string]bool{
-		"192.168.1.10":     true,
+		"192.168.1.10":        true,
 		"::ffff:192.168.1.10": true,
-		"192.168.2.10":     false,
-		"2001:db8::1":      true,
-		"2001:db9::1":      false,
+		"192.168.2.10":        false,
+		"2001:db8::1":         true,
+		"2001:db9::1":         false,
 	}
 	for ip, want := range cases {
 		if got := n.Contains(netip.MustParseAddr(ip)); got != want {

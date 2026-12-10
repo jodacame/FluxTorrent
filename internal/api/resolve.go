@@ -3,10 +3,22 @@ package api
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jodacame/fluxtorrent/internal/engine"
 )
+
+// resolveTimeout caps how long a stream request may wait for its torrent to be
+// added or woken: 90 s for GET (the player is about to play), the source
+// timeout for HEAD (a probe needs an answer, not a long wait).
+func (s *Server) resolveTimeout(r *http.Request) time.Duration {
+	if r.Method == http.MethodHead {
+		return headWait(s.store.Get())
+	}
+	return 90 * time.Second
+}
 
 // ensureActive makes a bare infohash streamable, the same way for every compat
 // layer (TorrServer /stream and /play, Stremio), and returns it lowercased:

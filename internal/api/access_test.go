@@ -60,9 +60,11 @@ func newAccessHarness(t *testing.T, password, apiToken string) *accessHarness {
 
 type reqOpt func(*http.Request)
 
-func fromIP(addr string) reqOpt  { return func(r *http.Request) { r.RemoteAddr = addr } }
-func bearer(tok string) reqOpt   { return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) } }
-func xff(v string) reqOpt        { return func(r *http.Request) { r.Header.Set("X-Forwarded-For", v) } }
+func fromIP(addr string) reqOpt { return func(r *http.Request) { r.RemoteAddr = addr } }
+func bearer(tok string) reqOpt {
+	return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) }
+}
+func xff(v string) reqOpt { return func(r *http.Request) { r.Header.Set("X-Forwarded-For", v) } }
 func basic(user, pass string) reqOpt {
 	return func(r *http.Request) {
 		r.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(user+":"+pass)))
@@ -263,7 +265,7 @@ func TestClassify(t *testing.T) {
 		"/assets/index.js": access.ClassPublic, "/api": access.ClassPublic,
 		"/api/torrents": access.ClassAdmin, "/api/settings": access.ClassAdmin, "/api/events": access.ClassAdmin,
 		"/api/security": access.ClassAdmin,
-		"/stream": access.ClassPlayer, "/stream/x.mkv": access.ClassPlayer, "/play/h/1": access.ClassPlayer,
+		"/stream":       access.ClassPlayer, "/stream/x.mkv": access.ClassPlayer, "/play/h/1": access.ClassPlayer,
 		"/torrents": access.ClassPlayer, "/settings": access.ClassPlayer, "/status": access.ClassPlayer,
 		"/ls": access.ClassPlayer, "/files/a": access.ClassPlayer, "/get/0": access.ClassPlayer,
 		"/stats.json": access.ClassPlayer, "/dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c/0": access.ClassPlayer,
@@ -317,7 +319,7 @@ func TestMultiLineForwardedFor(t *testing.T) {
 	h := newAccessHarness(t, "", "")
 	h.setSecurity(t, config.Security{AllowedNetworks: []string{"10.8.0.0/24"}})
 	r := httptest.NewRequest("GET", "/echo", nil)
-	r.RemoteAddr = "172.18.0.2:1" // trusted proxy
+	r.RemoteAddr = "172.18.0.2:1"                  // trusted proxy
 	r.Header.Add("X-Forwarded-For", "10.8.0.9")    // written by the client
 	r.Header.Add("X-Forwarded-For", "203.0.113.7") // appended by the proxy
 	w := httptest.NewRecorder()

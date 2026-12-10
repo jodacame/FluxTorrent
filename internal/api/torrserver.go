@@ -185,7 +185,7 @@ func (s *Server) tsStream(w http.ResponseWriter, r *http.Request) {
 	// Resolve the hash: a bare infohash goes through the shared resolver (wake
 	// from the stored record, else add by hash); a magnet or URL is added
 	// (idempotent when already active).
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), s.resolveTimeout(r))
 	defer cancel()
 	var hash string
 	if isInfoHash(link) {
@@ -229,7 +229,7 @@ func (s *Server) tsPlay(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "torrent not found")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), s.resolveTimeout(r))
 	defer cancel()
 	hash, err := s.ensureActive(ctx, hash)
 	if err != nil {

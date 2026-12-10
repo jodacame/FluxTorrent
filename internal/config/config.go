@@ -398,4 +398,3 @@ func applyEnv(cfg *Settings) {
 	}
 	normalize(cfg)
 }
-

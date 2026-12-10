@@ -10,6 +10,12 @@ a self-contained, documented module:
 | **Stremio** (streaming server) | [`stremio.go`](../internal/api/stremio.go) | Full drop-in |
 | **torrent2http** (Kodi/Quasar) | [`torrent2http.go`](../internal/api/torrent2http.go) | Best-effort (single-torrent API) |
 
+**HEAD on every stream route** returns the same headers as GET (type, ETag, `Content-Length`,
+`Range` → `206` + `Content-Range`) as soon as the torrent's metadata is known. It reads no data and
+does not show up as a player, so it answers at once even when nobody is sharing the file yet; "no
+sources" is reported by the GET that follows. The metadata wait is capped by the source timeout
+(Settings → Playback).
+
 ---
 
 ## TorrServer (MatriX)

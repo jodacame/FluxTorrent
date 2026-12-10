@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log"
+	"mime"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -228,26 +230,70 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, hash string
 		return
 	}
 
+	// HEAD only describes the file: it needs metadata, never data (headStream).
+	if r.Method == http.MethodHead {
+		s.headStream(w, r, hash, index)
+		return
+	}
+
 	sr, err := s.eng.OpenStream(r.Context(), hash, index, reqStart, client)
 	if err != nil {
-		switch {
-		case errors.Is(err, engine.ErrNoPeers):
-			writeErr(w, http.StatusGatewayTimeout, "Couldn't find anyone sharing this right now. Try again or pick a different source.")
-		case errors.Is(err, engine.ErrNotFound):
-			writeErr(w, http.StatusNotFound, err.Error())
-		default:
-			writeErr(w, http.StatusBadGateway, err.Error())
-		}
+		writeStreamErr(w, err)
 		return
 	}
 	defer sr.Close()
 
-	h := w.Header()
+	setStreamHeaders(w.Header(), hash, sr.Name)
+	http.ServeContent(&meterRW{ResponseWriter: w, onWrite: sr.OnWrite}, r, sr.Name, sr.ModTime, sr.ReadSeeker)
+}
+
+// headStream answers HEAD with exactly the headers GET would send (type, ETag,
+// Content-Length, Range → 206 + Content-Range) as soon as the metadata is
+// known. It opens no reader and waits for no byte, so a player's probe neither
+// stalls on peers nor shows up as a client. The metadata wait is bounded by the
+// source timeout instead of the request, so a probe gets an answer.
+func (s *Server) headStream(w http.ResponseWriter, r *http.Request, hash string, index int) {
+	ctx, cancel := context.WithTimeout(r.Context(), headWait(s.store.Get()))
+	defer cancel()
+	meta, err := s.eng.FileInfo(ctx, hash, index)
+	if err != nil {
+		writeStreamErr(w, err)
+		return
+	}
+	setStreamHeaders(w.Header(), hash, meta.Name)
+	if w.Header().Get("Content-Type") == "" {
+		// GET sniffs the first bytes; HEAD has none, so it names the type by
+		// extension (only reached for non-media files).
+		ct := mime.TypeByExtension(filepath.Ext(meta.Name))
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		w.Header().Set("Content-Type", ct)
+	}
+	// ServeContent writes no body for HEAD; the zero reader only gives it the size.
+	http.ServeContent(w, r, meta.Name, meta.ModTime, io.NewSectionReader(zeroReaderAt{}, 0, meta.Length))
+}
+
+// headWait bounds how long a HEAD waits for metadata: the source timeout, the
+// same patience a GET gets before it reports that nobody is sharing.
+func headWait(cfg config.Settings) time.Duration {
+	return time.Duration(cfg.NoPeersTimeoutSec) * time.Second
+}
+
+type zeroReaderAt struct{}
+
+func (zeroReaderAt) ReadAt(p []byte, _ int64) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+// setStreamHeaders sets the headers every stream response shares.
+func setStreamHeaders(h http.Header, hash, name string) {
 	// Correct media MIME by extension before ServeContent (which only sniffs when
 	// Content-Type is unset). Go's sniffer mislabels Matroska as `video/webm`,
 	// making players reject non-WebM codecs (HEVC/x264 in MKV). TorrServer maps
 	// explicitly too.
-	if ct := mediaContentType(sr.Name); ct != "" {
+	if ct := mediaContentType(name); ct != "" {
 		h.Set("Content-Type", ct)
 	}
 	// Match TorrServer's streaming response so the same players behave the same:
@@ -259,9 +305,18 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, hash string
 	h.Set("transferMode.dlna.org", "Streaming")
 	// Strong ETag (hash/path, hex) exactly like TorrServer — lets players that
 	// correlate Range connections to one resource see the same identity.
-	h.Set("ETag", `"`+hex.EncodeToString([]byte(hash+"/"+sr.Name))+`"`)
+	h.Set("ETag", `"`+hex.EncodeToString([]byte(hash+"/"+name))+`"`)
+}
 
-	http.ServeContent(&meterRW{ResponseWriter: w, onWrite: sr.OnWrite}, r, sr.Name, sr.ModTime, sr.ReadSeeker)
+func writeStreamErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, engine.ErrNoPeers):
+		writeErr(w, http.StatusGatewayTimeout, "Couldn't find anyone sharing this right now. Try again or pick a different source.")
+	case errors.Is(err, engine.ErrNotFound):
+		writeErr(w, http.StatusNotFound, err.Error())
+	default:
+		writeErr(w, http.StatusBadGateway, err.Error())
+	}
 }
 
 // mediaContentType returns the MIME type for a media/subtitle file by extension,

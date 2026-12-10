@@ -83,7 +83,7 @@ func (s *Server) tryStremio(w http.ResponseWriter, r *http.Request) bool {
 // stremioStream wakes or adds the torrent (ensureActive) and streams the
 // 0-based file index.
 func (s *Server) stremioStream(w http.ResponseWriter, r *http.Request, hash string, idx int) {
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), s.resolveTimeout(r))
 	defer cancel()
 	hash, err := s.ensureActive(ctx, hash)
 	if err != nil {

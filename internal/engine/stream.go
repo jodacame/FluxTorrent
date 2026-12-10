@@ -105,6 +105,37 @@ func (e *Engine) OpenStream(ctx context.Context, hash string, index int, reqStar
 	return sr, nil
 }
 
+// FileMeta is what a HEAD request needs to describe a file: no data involved.
+type FileMeta struct {
+	Name    string
+	Length  int64
+	ModTime time.Time
+}
+
+// FileInfo describes one file of a torrent without opening a reader: it wakes
+// the torrent if needed and waits (bounded by ctx) for its metadata only. It
+// never registers a player, moves the read head or changes piece priorities,
+// so a HEAD probe cannot disturb a playback in progress.
+func (e *Engine) FileInfo(ctx context.Context, hash string, index int) (FileMeta, error) {
+	m, err := e.Ensure(ctx, hash)
+	if err != nil {
+		return FileMeta{}, ErrNotFound
+	}
+	if m.t.Info() == nil {
+		select {
+		case <-m.t.GotInfo():
+		case <-ctx.Done():
+			return FileMeta{}, ErrNoMeta
+		}
+	}
+	files := m.t.Files()
+	if index < 0 || index >= len(files) {
+		return FileMeta{}, ErrNotFound
+	}
+	f := files[index]
+	return FileMeta{Name: f.DisplayPath(), Length: f.Length(), ModTime: m.addedAt}, nil
+}
+
 // waitFirstByte blocks until the byte at reqStart is available or the no-peers
 // timeout elapses with zero peers.
 func (e *Engine) waitFirstByte(ctx context.Context, m *managed, r torrent.Reader, _ int64, timeoutSec int) error {

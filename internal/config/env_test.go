@@ -9,7 +9,7 @@ func TestEnvLocksMatchTheOverlay(t *testing.T) {
 	t.Setenv("FT_BT_PORT", "51413")
 	t.Setenv("FT_CACHE_PATH", "/media")
 	t.Setenv("FT_CACHE_SIZE_MB", "not-a-number") // ignored by the overlay → not locked
-	t.Setenv("FT_READAHEAD_MB", "0")              // 0 means unset → not locked
+	t.Setenv("FT_READAHEAD_MB", "0")             // 0 means unset → not locked
 
 	got := map[string]string{}
 	for _, l := range EnvLocks() {
