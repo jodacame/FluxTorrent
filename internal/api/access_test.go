@@ -43,6 +43,7 @@ func newAccessHarness(t *testing.T, password, apiToken string) *accessHarness {
 	mux.HandleFunc("POST /api/security/player-key", s.rotatePlayerKey)
 	mux.HandleFunc("DELETE /api/security/player-key", s.deletePlayerKey)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	mux.HandleFunc("POST /api/restart", s.postRestart)
 	mux.HandleFunc("POST /torrents", func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Action string }
 		_ = json.NewDecoder(r.Body).Decode(&body)

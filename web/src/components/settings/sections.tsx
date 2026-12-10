@@ -2,9 +2,9 @@
 // (GET/PUT /api/settings). Each one is presentational: it renders the current
 // draft and reports changes; saving belongs to SettingsView.
 import { useEffect, useState } from "react";
-import { HardDrive, Loader2, MemoryStick, Trash2 } from "lucide-react";
+import { HardDrive, Loader2, MemoryStick, Power, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { api, type Settings } from "@/api";
+import { api, ApiError, type Settings } from "@/api";
 import { fmtSize } from "@/util";
 import { useI18n } from "@/i18n";
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -98,7 +98,7 @@ export function CleanupSection({ s, set }: SectionProps) {
   );
 }
 
-export function NetworkSection({ s, set }: SectionProps) {
+export function NetworkSection({ s, set, locks }: SectionProps) {
   const { t } = useI18n();
   const net = (patch: Partial<Settings["net"]>) => set({ ...s, net: { ...s.net, ...patch } });
   const restart = <RestartBadge />;
@@ -112,6 +112,9 @@ export function NetworkSection({ s, set }: SectionProps) {
       </SettingsCard>
 
       <SettingsCard title={t("card.connection")}>
+        <NumberField label={t("settings.btPort")} help={t("settings.btPortHelp")} min={1}
+          badge={<>{restart}<EnvBadge env={locks["net.btPort"]} /></>}
+          value={s.net.btPort} onChange={(btPort) => net({ btPort: Math.min(65535, Math.round(btPort)) })} />
         <NumberField label={t("settings.maxConns")} help={t("settings.maxConnsHelp")} min={1}
           value={s.net.maxConns} onChange={(maxConns) => net({ maxConns })} />
         <NumberField label={t("settings.disconnectTimeout")} help={t("settings.disconnectTimeoutHelp")} unit={t("unit.sec")}
@@ -125,6 +128,10 @@ export function NetworkSection({ s, set }: SectionProps) {
           value={s.net.utp} onChange={(utp) => net({ utp })} />
         <SwitchField label={t("settings.ipv6")} help={t("settings.ipv6Help")} badge={restart}
           value={s.net.ipv6} onChange={(ipv6) => net({ ipv6 })} />
+      </SettingsCard>
+
+      <SettingsCard title={t("card.restart")}>
+        <RestartServer />
       </SettingsCard>
     </>
   );
@@ -196,6 +203,54 @@ export function InterfaceSection() {
         </Select>
       </SettingRow>
     </SettingsCard>
+  );
+}
+
+// RestartServer restarts FluxTorrent so restart-only options apply, then waits
+// for it to come back and reloads the page (the restart ends the session).
+function RestartServer() {
+  const { t } = useI18n();
+  const confirm = useConfirm();
+  const [busy, setBusy] = useState(false);
+
+  const run = async () => {
+    const ok = await confirm({
+      title: t("restart.title"),
+      description: t("restart.confirm"),
+      confirmLabel: t("restart.action"),
+    });
+    if (!ok) return;
+    setBusy(true);
+    const before = await api.health().then((h) => h.uptime).catch(() => Infinity);
+    try {
+      await api.restart();
+    } catch (e) {
+      setBusy(false);
+      const status = e instanceof ApiError ? e.status : 0;
+      toast.error(status === 403 ? t("restart.needsAuth") : t("restart.failed", { msg: (e as Error).message }));
+      return;
+    }
+    const id = toast.loading(t("restart.waiting"));
+    const deadline = Date.now() + 90_000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const up = await api.health().then((h) => h.uptime < before).catch(() => false);
+      if (up) {
+        window.location.reload();
+        return;
+      }
+    }
+    toast.error(t("restart.timeout"), { id });
+    setBusy(false);
+  };
+
+  return (
+    <SettingRow label={t("restart.title")} help={t("restart.help")}>
+      <Button variant="outline" size="sm" onClick={run} disabled={busy}>
+        {busy ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Power data-icon="inline-start" />}
+        {t("restart.action")}
+      </Button>
+    </SettingRow>
   );
 }
 

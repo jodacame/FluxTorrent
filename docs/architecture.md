@@ -31,7 +31,7 @@ janitor, stats broadcast).
 
 | Module | Responsibility |
 |---|---|
-| `cmd/fluxtorrent` | Wiring, memory limit, graceful shutdown |
+| `cmd/fluxtorrent` | Wiring, memory limit, graceful shutdown, in-place restart (re-exec, same PID) |
 | `internal/config` | bbolt store: settings, rules, torrent records; `FT_*` boot-time env overlay |
 | `internal/engine` | Torrent façade, storage, streaming readers, janitor, seeding |
 | `internal/rules` | Ordered match → action evaluation |

@@ -138,6 +138,14 @@ export function setUnauthorizedHandler(fn: (() => void) | null) {
   onUnauthorized = fn;
 }
 
+// ApiError is thrown for a non-2xx answer; status lets callers tell cases apart
+// without parsing the message.
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 async function j<T>(res: Response): Promise<T> {
   if (!res.ok) {
     if (res.status === 401) onUnauthorized?.();
@@ -148,7 +156,7 @@ async function j<T>(res: Response): Promise<T> {
     } catch {
       /* ignore */
     }
-    throw new Error(msg);
+    throw new ApiError(msg, res.status);
   }
   return res.json() as Promise<T>;
 }
@@ -186,6 +194,8 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(rules),
     }).then((r) => j<Rule[]>(r)),
+  // Restart the server so restart-only settings apply (needs a login or token).
+  restart: () => fetch("/api/restart", { method: "POST" }).then((r) => j<{ status: string }>(r)),
   health: () => fetch("/api/health").then((r) => j<{ version: string; uptime: number; activeTorrents: number; cacheMode: string }>(r)),
   disk: () =>
     fetch("/api/disk").then((r) =>

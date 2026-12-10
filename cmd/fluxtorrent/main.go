@@ -32,7 +32,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("open store: %v", err)
 	}
-	defer store.Close()
 
 	// Bound the heap before the engine allocates anything: the RAM cache is the
 	// dominant consumer and must not grow into a container OOM kill (memlimit.go).
@@ -44,6 +43,13 @@ func main() {
 	}
 
 	srv := api.New(eng, store, fluxtorrent.DistFS())
+	restart := make(chan struct{}, 1)
+	srv.EnableRestart(func() {
+		select {
+		case restart <- struct{}{}:
+		default: // one already pending
+		}
+	})
 
 	// Resume keepSeed torrents so sharing survives restarts (SPEC §6.4).
 	go eng.ResumeKeepSeed(context.Background())
@@ -64,17 +70,41 @@ func main() {
 	}()
 
 	// Graceful shutdown (SPEC §9): SIGTERM drops torrents cleanly, flushes bbolt.
+	// A restart from the UI runs the same shutdown, then replaces the process.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-	<-stop
-	fmt.Println()
-	log.Println("shutting down…")
+	restarting := false
+	select {
+	case <-stop:
+		fmt.Println()
+		log.Println("shutting down…")
+	case <-restart:
+		restarting = true
+		log.Println("restarting…")
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = httpSrv.Shutdown(ctx)
-	eng.Close()
+	shutdown(httpSrv, eng, store)
+	if restarting {
+		if err := reExec(); err != nil {
+			log.Fatalf("restart: %v", err) // exit non-zero: a supervisor restarts us
+		}
+	}
 	log.Println("bye")
+}
+
+// shutdown releases everything a new process would need: open streams get a
+// short drain, then the listener, the BitTorrent client (and its port) and the
+// bbolt file lock are closed.
+func shutdown(httpSrv *http.Server, eng *engine.Engine, store *config.Store) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := httpSrv.Shutdown(ctx); err != nil {
+		_ = httpSrv.Close() // long-lived streams: cut them so the port is free
+	}
+	eng.Close()
+	if err := store.Close(); err != nil {
+		log.Printf("close store: %v", err)
+	}
 }
 
 func getenv(key, def string) string {

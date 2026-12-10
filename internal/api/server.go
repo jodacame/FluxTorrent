@@ -29,6 +29,9 @@ type Server struct {
 	auth  *authState
 	start time.Time
 
+	// restart, when set, asks the process to restart itself (EnableRestart).
+	restart func()
+
 	// secMu serializes read-modify-write updates of the security settings
 	// (PUT /api/security and key rotation) so neither loses the other's change.
 	secMu sync.Mutex
@@ -56,6 +59,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("GET /api/settings/env", s.getSettingsEnv)
+	mux.HandleFunc("POST /api/restart", s.postRestart)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	mux.HandleFunc("GET /api/security", s.getSecurity)
 	mux.HandleFunc("PUT /api/security", s.putSecurity)
@@ -301,6 +305,31 @@ func mediaContentType(name string) string {
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.store.Get())
+}
+
+// EnableRestart turns on POST /api/restart; request is called (once per
+// accepted request) after the response is written. Without it the endpoint
+// answers 501.
+func (s *Server) EnableRestart(request func()) { s.restart = request }
+
+// postRestart restarts FluxTorrent so client-level settings (BitTorrent port,
+// DHT, IPv6, µTP, encryption) take effect. It is refused on an install with no
+// authentication: there any web page could trigger it with a simple cross-site
+// POST, turning it into a denial of service.
+func (s *Server) postRestart(w http.ResponseWriter, r *http.Request) {
+	if !s.authConfigured() {
+		writeErr(w, http.StatusForbidden, "restart from the UI needs a login password or an API token")
+		return
+	}
+	if s.restart == nil {
+		writeErr(w, http.StatusNotImplemented, "restart is not available on this platform")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "restarting"})
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	s.restart()
 }
 
 // getSettingsEnv lists the settings that FT_* variables override at every boot.
