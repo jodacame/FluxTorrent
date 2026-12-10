@@ -14,6 +14,7 @@ import {
 import { api, connectEvents, setStreamToken, type TorrentInfo } from "./api";
 import { copyText, shortName } from "./util";
 import { useI18n } from "./i18n";
+import { useHashRoute } from "@/hooks/use-hash-route";
 import { useIsDesktop } from "@/hooks/use-media-query";
 import { useDefaultLayout } from "react-resizable-panels";
 import {
@@ -35,6 +36,8 @@ import { StatusBar, type DiskInfo } from "@/components/StatusBar";
 
 export type View = "library" | "rules" | "settings";
 
+const VIEWS: View[] = ["library", "rules", "settings"];
+
 export default function App({
   authEnabled = false,
   onLogout,
@@ -44,7 +47,10 @@ export default function App({
 } = {}) {
   const { t } = useI18n();
   const [torrents, setTorrents] = useState<TorrentInfo[]>([]);
-  const [view, setView] = useState<View>("library");
+  // The view (and the settings section) live in the URL, so a reload keeps them.
+  const [route, navigate] = useHashRoute();
+  const view: View = VIEWS.includes(route[0] as View) ? (route[0] as View) : "library";
+  const setView = (v: View) => (v === "library" ? navigate() : navigate(v));
   const [filter, setFilter] = useState<Filter>("all");
   const [selected, setSelected] = useState<string | null>(null);
   const [link, setLink] = useState("");
@@ -167,7 +173,7 @@ export default function App({
     view === "rules" ? (
       <RulesEditor />
     ) : view === "settings" ? (
-      <SettingsView />
+      <SettingsView section={route[1]} onSection={(id) => navigate("settings", id)} />
     ) : isDesktop ? (
       <ResizablePanelGroup
         orientation="vertical"

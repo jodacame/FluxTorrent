@@ -52,5 +52,7 @@ Dependencies point inward: `api` → `engine` → `config`; `engine` never impor
 
 - No Go/Node on the host: build and test in containers (see `CLAUDE.md`).
 - `go:embed all:web/dist` needs `web/dist` to exist before any Go command.
+- The UI keeps its location in the URL hash (`#/settings/network`), never in the path: top-level
+  paths such as `/settings`, `/torrents` and `/{hash}/{idx}` belong to the compat layers.
 - Settings changes are hot unless documented as restart-only (client-level network options).
 - Existing installs must upgrade without behaviour changes; new options default to off / empty.

@@ -24,7 +24,7 @@ import {
 } from "@/components/settings/sections";
 import { SecuritySection } from "@/components/settings/SecuritySection";
 
-type SectionId = "storage" | "cleanup" | "network" | "seeding" | "playback" | "security" | "interface";
+export type SectionId = "storage" | "cleanup" | "network" | "seeding" | "playback" | "security" | "interface";
 
 interface SectionDef {
   id: SectionId;
@@ -48,21 +48,17 @@ const SECTIONS: SectionDef[] = [
   { id: "interface", icon: Languages },
 ];
 
-const STORAGE_KEY = "ft.settings.section";
+const isSection = (v: string | undefined): v is SectionId => SECTIONS.some((s) => s.id === v);
 
-const isSection = (v: string | null): v is SectionId => SECTIONS.some((s) => s.id === v);
-
-export function SettingsView() {
+// section comes from the URL (#/settings/<section>); an unknown one shows the first.
+export function SettingsView({ section: requested, onSection }: { section?: string; onSection: (id: SectionId) => void }) {
   const { t } = useI18n();
   const [saved, setSaved] = useState<Settings | null>(null);
   const [draft, setDraft] = useState<Settings | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [securityDirty, setSecurityDirty] = useState(false);
-  const [active, setActive] = useState<SectionId>(() => {
-    const v = localStorage.getItem(STORAGE_KEY);
-    return isSection(v) ? v : "storage";
-  });
+  const active: SectionId = isSection(requested) ? requested : "storage";
 
   const load = useCallback(() => {
     setLoadError(false);
@@ -71,11 +67,6 @@ export function SettingsView() {
       .catch(() => setLoadError(true));
   }, []);
   useEffect(load, [load]);
-
-  const select = (id: SectionId) => {
-    setActive(id);
-    localStorage.setItem(STORAGE_KEY, id);
-  };
 
   // Which sections hold unsaved changes of the settings document.
   const dirty = useMemo(() => {
@@ -113,7 +104,7 @@ export function SettingsView() {
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
-        <SectionNav active={active} dirty={dirty} onSelect={select} />
+        <SectionNav active={active} dirty={dirty} onSelect={onSection} />
 
         <ScrollArea className="min-h-0 flex-1">
           <div className="mx-auto flex max-w-3xl flex-col gap-5 p-4 sm:p-6">
