@@ -9,6 +9,14 @@ change in behaviour until you turn something on.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-10
+
+### Fixed
+
+- Disk mode with the download folder on a CIFS/SMB share (e.g. a Samba NAS):
+  every piece failed verification ("seeking to start of extent:
+  input/output error") and streams never started. Regression in 0.4.0.
+
 ## [0.4.0] - 2026-12-10
 
 ### Security
@@ -88,5 +96,6 @@ change in behaviour until you turn something on.
 See the [GitHub releases](https://github.com/jodacame/FluxTorrent/releases)
 for v0.3.0 and before.
 
-[Unreleased]: https://github.com/jodacame/FluxTorrent/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/jodacame/FluxTorrent/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/jodacame/FluxTorrent/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/jodacame/FluxTorrent/compare/v0.3.0...v0.4.0
