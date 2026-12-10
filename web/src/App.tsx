@@ -30,7 +30,7 @@ import { Sidebar, type Filter } from "@/components/Sidebar";
 import { TorrentTable } from "@/components/TorrentTable";
 import { DetailPanel } from "@/components/DetailPanel";
 import { RulesEditor } from "@/components/RulesEditor";
-import { SettingsView } from "@/components/SettingsView";
+import { SettingsView } from "@/components/settings/SettingsView";
 import { StatusBar, type DiskInfo } from "@/components/StatusBar";
 
 export type View = "library" | "rules" | "settings";
