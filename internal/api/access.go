@@ -33,6 +33,9 @@ type requestAccess struct {
 	ip       netip.Addr
 	level    access.Level
 	resolved bool
+	// basePath is the "/k/<key>" prefix the request came in under, if any:
+	// URLs handed back to the client must keep it (requestBaseURL).
+	basePath string
 }
 
 // withAccess applies the access-control contract to every request.
@@ -56,6 +59,7 @@ func (s *Server) withAccess(next http.Handler) http.Handler {
 					return
 				}
 				ra.level, ra.resolved = access.LevelPlayer, true
+				ra.basePath = keyPrefix + key
 				r = withPath(r, rest)
 			}
 		}
@@ -214,7 +218,8 @@ func classify(r *http.Request) access.Class {
 	switch p {
 	case "/api/health", "/api/auth", "/api/login", "/api/logout", "/echo":
 		return access.ClassPublic
-	case "/stream", "/torrents", "/settings", "/status", "/ls":
+	case "/stream", "/torrents", "/settings", "/status", "/ls",
+		"/network-info", "/device-info", "/casting":
 		return access.ClassPlayer
 	}
 	switch {
@@ -225,6 +230,11 @@ func classify(r *http.Request) access.Class {
 		return access.ClassPlayer
 	case isStremioPath(p):
 		return access.ClassPlayer
+	}
+	for _, u := range stremioUnsupported {
+		if p == u || (strings.HasSuffix(u, "/") && strings.HasPrefix(p, u)) {
+			return access.ClassPlayer
+		}
 	}
 	return access.ClassPublic // the embedded UI bundle and its client-side routes
 }
@@ -237,6 +247,18 @@ func isStremioPath(p string) bool {
 	}
 	first, _, _ := strings.Cut(p, "/")
 	return isInfoHash(first)
+}
+
+// requestBaseURL is the base URL the client used to reach us, with the /k/<key>
+// prefix when it came in under one, ending in "/". Behind a TLS-terminating
+// proxy the scheme follows X-Forwarded-Proto, as the session cookie does.
+func requestBaseURL(r *http.Request) string {
+	scheme := "http"
+	if isHTTPS(r) {
+		scheme = "https"
+	}
+	ra, _ := r.Context().Value(accessCtxKey{}).(requestAccess)
+	return scheme + "://" + r.Host + ra.basePath + "/"
 }
 
 // splitKeyPrefix splits "/k/<key>/rest" into the key and "/rest".

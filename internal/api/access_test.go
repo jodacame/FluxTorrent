@@ -270,6 +270,9 @@ func TestClassify(t *testing.T) {
 		"/torrents": access.ClassPlayer, "/settings": access.ClassPlayer, "/status": access.ClassPlayer,
 		"/ls": access.ClassPlayer, "/files/a": access.ClassPlayer, "/get/0": access.ClassPlayer,
 		"/stats.json": access.ClassPlayer, "/dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c/0": access.ClassPlayer,
+		"/network-info": access.ClassPlayer, "/device-info": access.ClassPlayer, "/casting": access.ClassPlayer,
+		"/hlsv2/probe": access.ClassPlayer, "/opensubHash": access.ClassPlayer, "/subtitles.vtt": access.ClassPlayer,
+		"/hlsv2x": access.ClassPublic, "/proxy": access.ClassPublic,
 	}
 	for p, want := range cases {
 		r := httptest.NewRequest("GET", p, nil)
@@ -376,6 +379,11 @@ func TestStrictModeOnRealRoutes(t *testing.T) {
 		{"GET", "/ls", ""},
 		{"GET", "/stats.json", ""},
 		{"GET", "/" + hash + "/stats.json", ""},
+		{"GET", "/settings", ""},
+		{"POST", "/settings", `{"btMaxConnections":55}`},
+		{"GET", "/network-info", ""},
+		{"GET", "/device-info", ""},
+		{"GET", "/casting", ""},
 	}
 	for _, c := range player {
 		if got := call(c.method, c.target, c.body); got != http.StatusUnauthorized {

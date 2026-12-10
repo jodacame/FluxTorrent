@@ -9,7 +9,7 @@ owner: jodacame
 updated: 2026-12-10
 area: access-control
 paths: internal/access/**, internal/api/auth.go, internal/api/access.go, internal/api/security.go, internal/config/security.go
-version: 1.1
+version: 1.2
 consumers: web UI, TorrServer clients, Stremio-compatible clients, torrent2http clients, scripts using the REST API
 enforced_by: internal/access/*_test.go, internal/api/access_test.go, internal/api/auth_test.go
 tags: security, auth, api
@@ -26,7 +26,7 @@ tags: security, auth, api
 | Class | Routes |
 |---|---|
 | `public` | `/api/health`, `/api/auth`, `/api/login`, `/api/logout`, `/echo`, the UI bundle (any root path that is not a Stremio route) |
-| `player` | `/stream/...`, `/play/...`, `POST /torrents`, `POST /settings`, torrent2http (`/status`, `/ls`, `/files/...`, `/get/...`), Stremio (`/stats.json`, `/{infohash}/...`) |
+| `player` | `/stream/...`, `/play/...`, `POST /torrents`, `GET\|POST /settings`, torrent2http (`/status`, `/ls`, `/files/...`, `/get/...`), Stremio (`/stats.json`, `/{infohash}/...`, `/network-info`, `/device-info`, `/casting`, and the unsupported `/hlsv2/...`, `/proxy/...`, `/opensubHash`, `/subtitleSignature`, `/subtitles.vtt`) |
 | `admin` | every other `/api/*` route; the TorrServer actions `rem` and `set`, and `POST /settings` with `action: set` (checked inside their handlers) |
 
 **Security settings** (bbolt bucket `security`, separate from the general settings):
@@ -77,7 +77,7 @@ tags: security, auth, api
 | `Authorization: Bearer <t>` | API token / player key | admin / player |
 | `Authorization: Basic` (any user) | UI password or API token / player key | admin / player |
 | `?token=<key>` | player key only | player |
-| Path prefix `/k/<key>/...` | player key only | player (prefix is stripped before routing; only active once a player key exists) |
+| Path prefix `/k/<key>/...` | player key only | player (prefix is stripped before routing; only active once a player key exists; URLs handed back to the client, such as Stremio's `baseUrl`, keep it) |
 
 ## Rules and invariants
 

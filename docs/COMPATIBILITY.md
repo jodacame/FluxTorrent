@@ -7,7 +7,7 @@ a self-contained, documented module:
 | Server | Module | Transparency |
 |---|---|---|
 | **TorrServer** (MatriX) | [`torrserver.go`](../internal/api/torrserver.go) | Full drop-in |
-| **Stremio** (streaming server) | [`stremio.go`](../internal/api/stremio.go) | Full drop-in |
+| **Stremio** (streaming server) | [`stremio.go`](../internal/api/stremio.go) | Drop-in for playback (no transcoding or subtitle helpers) |
 | **torrent2http** (Kodi/Quasar) | [`torrent2http.go`](../internal/api/torrent2http.go) | Best-effort (single-torrent API) |
 
 **HEAD on every stream route** returns the same headers as GET (type, ETag, `Content-Length`,
@@ -74,7 +74,11 @@ Anything that targets the TorrServer (MatriX) HTTP API, including:
 
 ## Stremio (streaming server)
 
-Stremio's local streaming server serves torrents from **root-level paths**
+Set FluxTorrent's address as the **Streaming server URL** in Stremio's settings
+(`http://host:7001/`, or `https://host/k/<player key>/` in strict mode). The app
+shows it as online and plays torrents through it.
+
+Stremio's streaming server serves torrents from **root-level paths**
 (`GET /{infoHash}/{fileIdx}`, 0-based). FluxTorrent matches these inside its root
 handler, so they coexist with the embedded UI without collisions.
 
@@ -82,11 +86,28 @@ handler, so they coexist with the embedded UI without collisions.
 |---|---|
 | `GET /{infoHash}/{fileIdx}` | Stream a file (0-based, Range-capable). A known torrent is woken from its saved link (trackers, rules and seeding kept); an unknown one is added by infohash (DHT). |
 | `GET\|POST /{infoHash}/create` | Ensure the torrent is added; returns its stats |
-| `GET /{infoHash}/stats.json` | Torrent stats JSON |
+| `GET /{infoHash}/stats.json` | Torrent stats, in the official server's shape (`files`, peers, speeds) |
+| `GET /{infoHash}/{fileIdx}/stats.json` | The same plus `streamName`, `streamLen`, `streamProgress` for one file |
 | `GET /stats.json` | Global stats JSON |
+| `GET /settings` | Server settings the app reads to treat the server as online; `baseUrl` is the address the client used |
+| `POST /settings` | Stremio's settings save is acknowledged **without changing anything**: settings live in FluxTorrent's UI |
+| `GET /network-info`, `/device-info`, `/casting` | Empty answers: no remote-HTTPS interfaces, no hardware transcoding, no cast devices |
 
-Transcoding routes (`/hlsv2`, `/transcode`) are intentionally **not** supported —
-FluxTorrent never transcodes; the player handles codecs.
+Behaviour that matches the official server:
+
+- Stats for a torrent that is not loaded answer `200 null` (Stremio reads it as
+  "fully loaded"), never an error.
+- After the player stops, the torrent stays loaded for a while
+  (Settings → Playback), so seeks and reconnects are instant.
+
+Not supported: transcoding (`/hlsv2`), subtitle conversion and hashing
+(`/subtitles.vtt`, `/opensubHash`, `/subtitleSignature`) and `/proxy`. They
+answer `501` JSON, which the web player handles by playing the file directly. The
+desktop, Android and TV apps play the stream with their own player and do not
+use them. FluxTorrent never transcodes; the player handles codecs.
+
+`POST /settings` is shared with TorrServer: a body with `"action"` is a
+TorrServer request and keeps its behaviour.
 
 ## torrent2http (Kodi / Quasar)
 

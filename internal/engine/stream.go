@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path"
 	"time"
 
 	"github.com/anacrolix/torrent"
@@ -107,6 +108,54 @@ func (e *Engine) OpenStream(ctx context.Context, hash string, index int, reqStar
 		},
 	}
 	return sr, nil
+}
+
+// FileSpan places one file inside its torrent's data.
+type FileSpan struct {
+	Name   string // base name
+	Path   string // display path inside the torrent
+	Length int64
+	Offset int64 // byte offset of the file within the torrent
+}
+
+// FileSpans lists the files of an active torrent with their offsets. It never
+// wakes a dropped torrent: ok is false when hash is not active or has no
+// metadata yet.
+func (e *Engine) FileSpans(hash string) (spans []FileSpan, ok bool) {
+	m, ok := e.activeWithInfo(hash)
+	if !ok {
+		return nil, false
+	}
+	files := m.t.Files()
+	spans = make([]FileSpan, len(files))
+	for i, f := range files {
+		spans[i] = FileSpan{Name: path.Base(f.DisplayPath()), Path: f.DisplayPath(), Length: f.Length(), Offset: f.Offset()}
+	}
+	return spans, true
+}
+
+// FileCompleted returns how many bytes of one file of an active torrent are
+// verified. Like FileSpans it never wakes a dropped torrent.
+func (e *Engine) FileCompleted(hash string, index int) (int64, bool) {
+	m, ok := e.activeWithInfo(hash)
+	if !ok {
+		return 0, false
+	}
+	files := m.t.Files()
+	if index < 0 || index >= len(files) {
+		return 0, false
+	}
+	return files[index].BytesCompleted(), true
+}
+
+func (e *Engine) activeWithInfo(hash string) (*managed, bool) {
+	e.mu.Lock()
+	m, ok := e.managed[hash]
+	e.mu.Unlock()
+	if !ok || m.t.Info() == nil {
+		return nil, false
+	}
+	return m, true
 }
 
 // FileMeta is what a HEAD request needs to describe a file: no data involved.

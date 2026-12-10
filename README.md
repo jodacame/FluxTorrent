@@ -357,7 +357,7 @@ already built for them work here unchanged:
 | Server | Transparency | Notes |
 |---|---|---|
 | **TorrServer** (MatriX) | Full | `/echo`, `/torrents`, `/stream`, `/play`, `/settings` |
-| **Stremio** (streaming server) | Full | root-level `/{infoHash}/{fileIdx}`, `/create`, `/stats.json` |
+| **Stremio** (streaming server) | Playback | the app sees it as its streaming server; no transcoding or subtitle helpers |
 | **torrent2http** (Kodi/Quasar) | Best-effort | single-torrent API; targets `?hash=` or the latest torrent |
 
 Full endpoint mapping and the list of clients that work unchanged:

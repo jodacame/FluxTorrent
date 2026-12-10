@@ -86,8 +86,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 
 	// Drop-in compatibility for existing clients (point them here unchanged):
-	s.registerTorrServer(mux)   // TorrServer (MatriX) — /echo, /torrents, /stream, /play
-	s.registerTorrent2HTTP(mux) // torrent2http (Kodi/Quasar) — /status, /ls, /files, /get
+	s.registerTorrServer(mux)    // TorrServer (MatriX) — /echo, /torrents, /stream, /play
+	s.registerTorrent2HTTP(mux)  // torrent2http (Kodi/Quasar) — /status, /ls, /files, /get
+	s.registerStremioServer(mux) // Stremio server info — /settings (GET), /network-info, ...
 
 	// Root handler: Stremio streaming-server compat (root-level paths) → SPA.
 	mux.Handle("/", s.rootHandler())

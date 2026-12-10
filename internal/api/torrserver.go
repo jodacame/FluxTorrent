@@ -26,6 +26,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -263,11 +264,31 @@ func (s *Server) tsPlaylist(w http.ResponseWriter, r *http.Request, hash string)
 
 // POST /settings — get/set in TorrServer field names (best-effort mapping).
 func (s *Server) tsSettings(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxSettingsBody))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	// The Stremio app posts its own settings object here (no "action", always
+	// "btMaxConnections") and expects {"success":true}. It is acknowledged
+	// without changing anything: players must not change server settings, and
+	// FluxTorrent's UI is where they live. Every TorrServer body has "action".
+	_, hasAction := keys["action"]
+	_, isStremio := keys["btMaxConnections"]
+	if !hasAction && isStremio {
+		writeJSON(w, http.StatusOK, map[string]bool{"success": true})
+		return
+	}
 	var req struct {
 		Action string         `json:"action"`
 		Sets   map[string]any `json:"sets"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.Unmarshal(raw, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid body")
 		return
 	}
@@ -296,6 +317,10 @@ func (s *Server) tsSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, tsSettingsObject(cfg))
 }
+
+// maxSettingsBody bounds a /settings request body; real ones are a few hundred
+// bytes.
+const maxSettingsBody = 64 << 10
 
 // --- mapping helpers ---
 
