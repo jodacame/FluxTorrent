@@ -119,10 +119,12 @@ FluxTorrent is a **focused single-purpose engine**, not a media center.
 | Modern web UI | ✅ | ⚠️ basic | ✅ (full app) | ❌ |
 | Speaks **other servers' APIs** | ✅ TorrServer · Stremio · torrent2http | — | — | — |
 | See the playing client (player + IP) | ✅ | ❌ | ❌ | ❌ |
+| Safe to expose (login, player key, network allow-list) | ✅ opt-in | ⚠️ basic auth | ❌ | ❌ |
+| Disk cap + automatic clean-up | ✅ | ⚠️ | ⚠️ | ❌ |
 | Transcoding | ❌ *(by design)* | ❌ | ✅ | ❌ |
 | Catalogs / indexers / addons | ❌ *(by design)* | ❌ | ✅ | ❌ |
 | Single binary / small container | ✅ ~25 MB | ✅ | ⚠️ bundled with app | ✅ |
-| Ecosystem & maturity | 🆕 new, small | 🏆 large, battle-tested | 🏆 huge | mature but niche |
+| Ecosystem & maturity | 🌱 young, tested with [real clients](docs/COMPATIBILITY.md#tested-apps) | 🏆 large, battle-tested | 🏆 huge | mature but niche |
 
 **Be honest with yourself about what you need:**
 
@@ -130,9 +132,11 @@ FluxTorrent is a **focused single-purpose engine**, not a media center.
 - Want the **most battle-tested** option with the widest Android/Kodi client support and a big
   community? → **TorrServer**.
 - Want a **focused, memory-bounded engine** that's a good citizen on **private trackers**, has
-  **per-source rules** and a clean UI, and **drops into clients built for the tools above**?
-  → that's where **FluxTorrent** aims to shine. It's newer and its ecosystem is smaller — that's
-  the honest trade-off.
+  **per-source rules**, a clean UI, can be **safely exposed** behind a reverse proxy, and
+  **drops into clients built for the tools above** (Stremio, TorrServe, Lampa, add-ons like Moisa)?
+  → that's where **FluxTorrent** aims to shine. Its community is still smaller than TorrServer's
+  and a few TorrServer extras are not served (see [Tested apps](docs/COMPATIBILITY.md#tested-apps))
+  — that's the honest trade-off.
 
 ## 🚀 Quick start (Docker, recommended)
 
