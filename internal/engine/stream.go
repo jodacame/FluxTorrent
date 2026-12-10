@@ -144,15 +144,23 @@ func (e *Engine) FileInfo(ctx context.Context, hash string, index int) (FileMeta
 
 // waitFirstByte blocks until the byte at reqStart is available or the no-peers
 // timeout elapses with zero peers.
+//
+// The reader keeps the context of its last read for every later read (anacrolix
+// ≥ 1.62), so the bounded probe context must never stay on it: whatever
+// happens, the reader leaves here bound to ctx, the request's context. Leaving
+// it on the cancelled probe context made every read that had to wait for the
+// next piece fail at once, cutting responses at the first piece boundary.
 func (e *Engine) waitFirstByte(ctx context.Context, m *managed, r torrent.Reader, _ int64, timeoutSec int) error {
 	deadline := time.Now().Add(time.Duration(timeoutSec) * time.Second)
 	rctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
+	defer r.SetContext(ctx)
 
+	r.SetContext(rctx)
 	done := make(chan error, 1)
 	go func() {
 		buf := make([]byte, 1)
-		_, err := r.ReadContext(rctx, buf)
+		_, err := r.Read(buf)
 		if err == nil || errors.Is(err, io.EOF) {
 			// rewind the one byte we peeked
 			_, _ = r.Seek(-1, io.SeekCurrent)
@@ -170,6 +178,9 @@ func (e *Engine) waitFirstByte(ctx context.Context, m *managed, r torrent.Reader
 		}
 		return nil
 	case <-rctx.Done():
+		// The probe read ends promptly now that rctx is done; wait for it so the
+		// reader (not safe for concurrent use) is never read from twice at once.
+		<-done
 		if m.t.Stats().TotalPeers == 0 {
 			return ErrNoPeers
 		}

@@ -386,7 +386,7 @@ The stream URL is **stable and token-free** so saved player URLs survive restart
 
 ## Building from source
 
-Requires Go 1.23+ and Node 18+.
+Requires Go 1.27+ and Node 18+.
 
 ```bash
 # 1. build the embedded UI
