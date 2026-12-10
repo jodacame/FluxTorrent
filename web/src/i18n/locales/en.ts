@@ -336,4 +336,6 @@ export const en: Dict = {
   "restart.needsAuth": "Restarting from here needs a login password or an API token. Restart the container instead.",
   "restart.failed": "Couldn't restart: {msg}",
   "settings.envReverts": "Back to {value} after a restart",
+  "restart.pending": "Some saved settings need a restart to apply.",
+  "restart.pendingShort": "Restart to apply",
 };

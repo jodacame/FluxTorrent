@@ -33,6 +33,9 @@ type Server struct {
 
 	// restart, when set, asks the process to restart itself (EnableRestart).
 	restart func()
+	// bootNet is the network config the BitTorrent client started with: the
+	// client-level options only change on restart (restartPending).
+	bootNet config.Net
 
 	// secMu serializes read-modify-write updates of the security settings
 	// (PUT /api/security and key rotation) so neither loses the other's change.
@@ -41,7 +44,7 @@ type Server struct {
 
 // New builds the API server. ui is the embedded web/dist filesystem (may be nil).
 func New(eng *engine.Engine, store *config.Store, ui fs.FS) *Server {
-	s := &Server{eng: eng, store: store, ui: ui, hub: newHub(), auth: newAuthState(), start: time.Now()}
+	s := &Server{eng: eng, store: store, ui: ui, hub: newHub(), auth: newAuthState(), start: time.Now(), bootNet: store.Get().Net}
 	go s.hub.run()
 	go s.broadcastLoop()
 	return s
@@ -61,6 +64,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("GET /api/settings/env", s.getSettingsEnv)
+	mux.HandleFunc("GET /api/restart", s.getRestart)
 	mux.HandleFunc("POST /api/restart", s.postRestart)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	mux.HandleFunc("GET /api/security", s.getSecurity)
@@ -385,6 +389,32 @@ func (s *Server) postRestart(w http.ResponseWriter, r *http.Request) {
 		f.Flush()
 	}
 	s.restart()
+}
+
+// getRestart tells the UI whether it can offer a restart and which saved
+// settings are waiting for one.
+func (s *Server) getRestart(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"available": s.restart != nil && s.authConfigured(),
+		"pending":   restartPending(s.bootNet, s.store.Get().Net),
+	})
+}
+
+// restartPending lists the client-level settings (as JSON paths) whose saved
+// value differs from the one the running BitTorrent client started with.
+func restartPending(boot, now config.Net) []string {
+	pending := []string{}
+	add := func(changed bool, field string) {
+		if changed {
+			pending = append(pending, field)
+		}
+	}
+	add(boot.BTPort != now.BTPort, "net.btPort")
+	add(boot.DHT != now.DHT, "net.dht")
+	add(boot.EncryptHeaders != now.EncryptHeaders, "net.encryptHeaders")
+	add(boot.UTP != now.UTP, "net.utp")
+	add(boot.IPv6 != now.IPv6, "net.ipv6")
+	return pending
 }
 
 // getSettingsEnv lists the settings that FT_* variables override at every boot.

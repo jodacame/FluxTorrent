@@ -201,7 +201,8 @@ wins at **every** start: the Settings screen marks those fields "Set by FT_…",
 there only lasts until the next restart (remove the variable to manage it from the UI).
 
 Network options marked **"Applies on restart"** (BitTorrent port, DHT, IPv6, µTP, encryption) need a
-restart: use **Settings → Network → Restart**. It is only available when a login password or an API
+restart: use the **Restart** button in the top bar (it turns amber and says "Restart to apply" when a saved
+setting is waiting for one) or **Settings → Network → Restart**. It is only available when a login password or an API
 token is set, so a random web page cannot restart an open install. If you change the BitTorrent
 port in Docker, change the port mapping (`42069:42069`) to match.
 
@@ -370,6 +371,7 @@ DELETE /api/torrents/:hash  (?withFiles=true)
 GET    /stream/:hash/:index → Range-capable video bytes  ← players
 GET/PUT /api/settings
 GET    /api/settings/env    → settings fixed by FT_* variables { locked:[{field,env}] }
+GET    /api/restart         → { available, pending:[fields waiting for a restart] }
 POST   /api/restart         → 202, restarts in place (needs a password or API token; 403 otherwise)
 GET/PUT /api/rules
 WS     /api/events          → live { type:"stats", torrents:[…] }

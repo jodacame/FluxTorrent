@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { HardDrive, Languages, Network, Play, Share2, ShieldCheck, Trash2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { toast } from "sonner";
-import { api, type EnvLock, type Settings } from "@/api";
+import { api, emitSettingsSaved, type EnvLock, type Settings } from "@/api";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -92,6 +92,7 @@ export function SettingsView({ section: requested, onSection }: { section?: stri
     try {
       await api.putSettings(draft);
       setSaved(draft);
+      emitSettingsSaved();
       toast.success(t("toast.saved"));
     } catch (e) {
       toast.error(t("toast.saveError", { msg: (e as Error).message }));

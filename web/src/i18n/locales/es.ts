@@ -337,4 +337,6 @@ export const es: Dict = {
   "restart.needsAuth": "Reiniciar desde aquí requiere una contraseña de acceso o un token de API. Reinicia el contenedor en su lugar.",
   "restart.failed": "No se pudo reiniciar: {msg}",
   "settings.envReverts": "Vuelve a {value} tras reiniciar",
+  "restart.pending": "Algunos ajustes guardados necesitan reiniciar para aplicarse.",
+  "restart.pendingShort": "Reiniciar para aplicar",
 };

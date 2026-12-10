@@ -98,6 +98,20 @@ export interface EnvLock {
   value?: string;
 }
 
+export interface RestartStatus {
+  available: boolean;
+  pending: string[]; // JSON paths of saved settings waiting for a restart
+}
+
+// Settings-saved notifications, for views that depend on saved settings (the
+// restart control) without coupling them to the settings screen.
+const settingsEvents = new EventTarget();
+export const emitSettingsSaved = () => settingsEvents.dispatchEvent(new Event("saved"));
+export function onSettingsSaved(cb: () => void): () => void {
+  settingsEvents.addEventListener("saved", cb);
+  return () => settingsEvents.removeEventListener("saved", cb);
+}
+
 // Access-control settings (contract: docs/contracts/api/access-control.md).
 export interface Security {
   strict: boolean;
@@ -202,6 +216,8 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(rules),
     }).then((r) => j<Rule[]>(r)),
+  // Whether a restart can be offered, and which saved settings wait for one.
+  getRestart: () => fetch("/api/restart").then((r) => j<RestartStatus>(r)),
   // Restart the server so restart-only settings apply (needs a login or token).
   restart: () => fetch("/api/restart", { method: "POST" }).then((r) => j<{ status: string }>(r)),
   health: () => fetch("/api/health").then((r) => j<{ version: string; uptime: number; activeTorrents: number; cacheMode: string }>(r)),

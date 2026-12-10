@@ -15,6 +15,7 @@ import { api, connectEvents, setStreamToken, type TorrentInfo } from "./api";
 import { copyText, shortName } from "./util";
 import { useI18n } from "./i18n";
 import { useConfirm } from "@/components/ConfirmDialog";
+import { RestartHeaderButton } from "@/components/RestartControl";
 import { useHashRoute } from "@/hooks/use-hash-route";
 import { useIsDesktop } from "@/hooks/use-media-query";
 import { useDefaultLayout } from "react-resizable-panels";
@@ -268,6 +269,7 @@ export default function App({
           {t("chrome.live")}
         </div>
 
+        <RestartHeaderButton />
         {authEnabled && (
           <ToolbarAction
             label={t("auth.logout")}
