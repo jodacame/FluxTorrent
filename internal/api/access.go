@@ -219,14 +219,15 @@ func classify(r *http.Request) access.Class {
 	case "/api/health", "/api/auth", "/api/login", "/api/logout", "/echo":
 		return access.ClassPublic
 	case "/stream", "/torrents", "/settings", "/status", "/ls",
-		"/network-info", "/device-info", "/casting":
+		"/network-info", "/device-info", "/casting", "/playlist":
 		return access.ClassPlayer
 	}
 	switch {
 	case strings.HasPrefix(p, "/api/"):
 		return access.ClassAdmin
 	case strings.HasPrefix(p, "/stream/"), strings.HasPrefix(p, "/play/"),
-		strings.HasPrefix(p, "/files/"), strings.HasPrefix(p, "/get/"):
+		strings.HasPrefix(p, "/files/"), strings.HasPrefix(p, "/get/"),
+		strings.HasPrefix(p, "/playlist/"), strings.HasPrefix(p, "/playlistall/"):
 		return access.ClassPlayer
 	case isStremioPath(p):
 		return access.ClassPlayer

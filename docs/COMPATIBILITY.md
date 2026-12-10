@@ -47,6 +47,8 @@ docker run -d -p 8090:8090 -e FT_LISTEN_PORT=8090 \
 | `GET /stream?link=&index=&play` | Stream (nameless) | same semantics |
 | `GET /play/{hash}/{index}` | Stream shortcut | 1-based index; same infohash handling as `/stream` |
 | `GET /stream/...?m3u` | M3U playlist | playable files only |
+| `GET /playlist[/{name}.m3u]?hash=` | M3U playlist of one torrent | Used by TorrServe's "play all", "play from last" and Kodi player. Playable files only; links keep the scheme, host and `/k/<key>` prefix the client used, and its `?token=`. Wakes a dropped torrent from its saved record; an unknown hash is `404`. `fromlast` is accepted but plays from the first file (FluxTorrent keeps no watched marks) |
+| `GET /playlistall/all.m3u` | M3U of every active torrent | one nested entry per torrent, pointing at its `/playlist` |
 | `GET /stream/...?stat` | Torrent JSON | live stats object |
 | `POST /settings` | Get/set settings | TorrServer field names (`CacheSize`, `ReaderReadAHead`) |
 
@@ -76,7 +78,7 @@ itself ran against FluxTorrent.
 | **Nuvio** | — (through an add-on) | Source review | Nuvio plays torrents with its own built-in engine and has no streaming-server setting. Use it with an add-on that returns FluxTorrent URLs, such as Moisa (above). |
 | **LumoraTV** (the companion app, Apple TV) | TorrServer | Replayed: its requests, in RAM mode and in disk mode with a password | Works: add, stats, wake, play, seek, drop. |
 | **Lampa** | TorrServer | Replayed: every TorrServer request in its source, with login and password | Works: connect, add, file list, play, preload, drop, remove. Not served: watched marks (`/viewed`), the playback info panel (`/ffp`, `/cache`), and the title, poster and movie data Lampa saves with a torrent (its "My torrents" list shows file names only). |
-| **TorrServe** (Android) | TorrServer | Replayed: same requests as Lampa, plus its source review | Works: add, list, play in an external player. Not served: playlists (`/playlist/…m3u`, used by "play all", "play from last" and its Kodi player), watched marks (`/viewed`), the media info (`/ffp`), torrent search (`/search`, `/torznab`), remote shutdown. |
+| **TorrServe** (Android) | TorrServer | Replayed: same requests as Lampa, plus its source review | Works: add, list, play in an external player, playlists (`/playlist/…m3u`: "play all", its Kodi player; "play from last" starts at the first file). Not served: watched marks (`/viewed`), the media info (`/ffp`), torrent search (`/search`, `/torznab`), remote shutdown. |
 | **Custom scripts** | TorrServer | Replayed: `/echo`, `/torrents` add/get/drop, `/stream` with Range | Works. |
 
 ## Stremio (streaming server)

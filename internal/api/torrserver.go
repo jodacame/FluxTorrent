@@ -15,6 +15,8 @@ package api
 //   GET  /stream?link&index&play       → same, nameless variant
 //   GET  /play/{hash}/{index}          → stream shortcut
 //   POST /settings  {action,sets}      → get | set (best-effort field mapping)
+//   GET  /playlist[/{name}]?hash        → M3U of one torrent's playable files
+//   GET  /playlistall/all.m3u          → M3U of every active torrent's playlist
 //
 // Compatibility notes:
 //   • TorrServer file indexes are 1-based (file_stats[].id); FluxTorrent is
@@ -25,11 +27,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -47,6 +52,9 @@ func (s *Server) registerTorrServer(mux *http.ServeMux) {
 	mux.HandleFunc("GET /stream", s.tsStream)
 	mux.HandleFunc("GET /play/{hash}/{index}", s.tsPlay)
 	mux.HandleFunc("POST /settings", s.tsSettings)
+	mux.HandleFunc("GET /playlist", s.tsPlaylistRoute)
+	mux.HandleFunc("GET /playlist/{name}", s.tsPlaylistRoute)
+	mux.HandleFunc("GET /playlistall/all.m3u", s.tsPlaylistAll)
 }
 
 // GET /echo — version string used by clients to detect the server.
@@ -240,26 +248,101 @@ func (s *Server) tsPlay(w http.ResponseWriter, r *http.Request) {
 	s.serveStream(w, r, hash, idx)
 }
 
-// tsPlaylist returns an M3U playlist of the playable files.
+// GET /playlist[/{name}]?hash={infohash} — M3U of one torrent's playable files,
+// the list TorrServe hands to external players ("play all", Kodi). It only
+// wakes a torrent FluxTorrent already knows: an unknown hash is 404, as in
+// TorrServer, instead of a slow add by bare hash. `fromlast` is accepted and
+// ignored — it needs watched marks, which FluxTorrent does not keep.
+func (s *Server) tsPlaylistRoute(w http.ResponseWriter, r *http.Request) {
+	hash := r.URL.Query().Get("hash")
+	if !isInfoHash(hash) {
+		writeErr(w, http.StatusBadRequest, "missing or invalid hash parameter")
+		return
+	}
+	hash = strings.ToLower(hash)
+	if _, ok := s.eng.Get(hash); !ok {
+		ctx, cancel := context.WithTimeout(r.Context(), s.resolveTimeout(r))
+		defer cancel()
+		if _, err := s.eng.Ensure(ctx, hash); err != nil {
+			if errors.Is(err, engine.ErrUnknownTorrent) {
+				writeErr(w, http.StatusNotFound, "torrent not found")
+				return
+			}
+			writeErr(w, http.StatusBadGateway, err.Error())
+			return
+		}
+	}
+	s.tsPlaylist(w, r, hash)
+}
+
+// GET /playlistall/all.m3u — one entry per active torrent, each pointing at
+// that torrent's own playlist (players open it as a nested list).
+func (s *Server) tsPlaylistAll(w http.ResponseWriter, r *http.Request) {
+	base, auth := playlistBase(r)
+	var b strings.Builder
+	b.WriteString("#EXTM3U\n")
+	for _, info := range s.eng.List() {
+		name := m3uTitle(info.Name)
+		fmt.Fprintf(&b, "#EXTINF:0 type=\"playlist\",%s\n", name)
+		fmt.Fprintf(&b, "%splaylist/%s.m3u?hash=%s%s\n", base, url.PathEscape(info.Name), info.Hash, auth)
+	}
+	writeM3U(w, "all.m3u", b.String())
+}
+
+// tsPlaylist returns an M3U playlist of the playable files of an active
+// torrent (also served by /stream?link=…&m3u).
 func (s *Server) tsPlaylist(w http.ResponseWriter, r *http.Request, hash string) {
 	info, ok := s.eng.Get(hash)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "torrent not found")
 		return
 	}
-	origin := "http://" + r.Host
-	w.Header().Set("Content-Type", "audio/x-mpegurl")
+	base, auth := playlistBase(r)
+	writeM3U(w, info.Name+".m3u", m3uFiles(*info, base, auth))
+}
+
+// m3uFiles lists the playable files as TorrServer does: the file name as the
+// title and a /stream link with the 1-based index.
+func m3uFiles(info engine.Info, base, auth string) string {
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n")
 	for _, f := range info.Files {
 		if !f.Playable {
 			continue
 		}
-		b.WriteString(fmt.Sprintf("#EXTINF:-1,%s\n", f.Path))
-		b.WriteString(fmt.Sprintf("%s/stream/%s?link=%s&index=%d&play\n",
-			origin, urlSafe(f.Path), hash, f.Index+1))
+		name := path.Base(f.Path)
+		fmt.Fprintf(&b, "#EXTINF:0,%s\n", m3uTitle(name))
+		fmt.Fprintf(&b, "%sstream/%s?link=%s&index=%d&play%s\n",
+			base, url.PathEscape(name), info.Hash, f.Index+1, auth)
 	}
-	_, _ = w.Write([]byte(b.String()))
+	return b.String()
+}
+
+// playlistBase returns the base URL for links in a playlist and the query
+// suffix that keeps them playable: links follow the scheme, host and /k/<key>
+// prefix the client used, and carry its ?token= when it sent one, because the
+// external player that opens the list sends no credentials of its own.
+func playlistBase(r *http.Request) (base, auth string) {
+	if tok := r.URL.Query().Get("token"); tok != "" {
+		auth = "&token=" + url.QueryEscape(tok)
+	}
+	return requestBaseURL(r), auth
+}
+
+// m3uTitle keeps a torrent or file name on its own #EXTINF line: a line break
+// in a name would otherwise start a new playlist entry.
+func m3uTitle(name string) string {
+	return strings.NewReplacer("\r", " ", "\n", " ").Replace(name)
+}
+
+func writeM3U(w http.ResponseWriter, filename, body string) {
+	w.Header().Set("Content-Type", "audio/x-mpegurl")
+	cd := mime.FormatMediaType("attachment", map[string]string{"filename": filename})
+	if cd == "" { // a name mime cannot encode (e.g. control characters)
+		cd = `attachment; filename="playlist.m3u"`
+	}
+	w.Header().Set("Content-Disposition", cd)
+	_, _ = io.WriteString(w, body)
 }
 
 // POST /settings — get/set in TorrServer field names (best-effort mapping).
@@ -408,8 +491,4 @@ func toInt(v any) (int, bool) {
 		return i, err == nil
 	}
 	return 0, false
-}
-
-func urlSafe(p string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(p, " ", "%20"), "#", "%23")
 }
