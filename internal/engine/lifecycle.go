@@ -19,7 +19,7 @@ package engine
 //     (drop-after-playback, the seed enforcer, the active-torrent limit,
 //     shutdown) can never call Drop twice on one torrent.
 
-import "sync"
+import "context"
 
 // markDropped reports whether this call is the first to dispose of the torrent,
 // so only one caller ever reaches torrent.Drop().
@@ -31,6 +31,14 @@ func (m *managed) markDropped() bool {
 	}
 	m.dropped = true
 	return true
+}
+
+// gone reports whether this session was dropped or is being released, so it
+// must not take new readers.
+func (m *managed) gone() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.dropped || m.releasing
 }
 
 // dropManaged releases a managed torrent's peers and cache exactly once.
@@ -51,15 +59,15 @@ func (e *Engine) lockHash(hash string) func() {
 	e.hashMu.Lock()
 	l, ok := e.hashLocks[hash]
 	if !ok {
-		l = &hashLock{}
+		l = &hashLock{sem: make(chan struct{}, 1)}
 		e.hashLocks[hash] = l
 	}
 	l.refs++
 	e.hashMu.Unlock()
 
-	l.mu.Lock()
+	l.sem <- struct{}{}
 	return func() {
-		l.mu.Unlock()
+		<-l.sem
 		e.hashMu.Lock()
 		if l.refs--; l.refs == 0 {
 			delete(e.hashLocks, hash)
@@ -68,8 +76,40 @@ func (e *Engine) lockHash(hash string) func() {
 	}
 }
 
-// hashLock is a per-infohash mutex with a waiter count.
+// hashLock is a per-infohash mutex with a waiter count. It is a one-slot
+// channel rather than a sync.Mutex so a reader can wait for it with a deadline
+// (waitHashIdle).
 type hashLock struct {
-	mu   sync.Mutex
+	sem  chan struct{}
 	refs int
+}
+
+// waitHashIdle waits, within ctx, until no add/drop/delete of hash is running.
+// It reports whether one was running (and has finished): an Add registers its
+// torrent only once the metadata is in, so a stream request arriving during it
+// must wait for it instead of answering "unknown torrent".
+func (e *Engine) waitHashIdle(ctx context.Context, hash string) (waited bool, err error) {
+	e.hashMu.Lock()
+	l, ok := e.hashLocks[hash]
+	if ok {
+		l.refs++ // keep the entry alive while we wait on it
+	}
+	e.hashMu.Unlock()
+	if !ok {
+		return false, nil
+	}
+	defer func() {
+		e.hashMu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(e.hashLocks, hash)
+		}
+		e.hashMu.Unlock()
+	}()
+	select {
+	case l.sem <- struct{}{}:
+		<-l.sem
+		return true, nil
+	case <-ctx.Done():
+		return true, ctx.Err()
+	}
 }

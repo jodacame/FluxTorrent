@@ -7,6 +7,7 @@ import { api, setUnauthorizedHandler } from "./api";
 import { I18nProvider } from "./i18n";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
+import { ConfirmProvider } from "@/components/ConfirmDialog";
 import "./index.css";
 
 // AuthGate resolves the server's auth state on load and renders either the
@@ -60,7 +61,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <I18nProvider>
       <TooltipProvider delayDuration={300}>
-        <AuthGate />
+        <ConfirmProvider>
+          <AuthGate />
+        </ConfirmProvider>
         <Toaster position="bottom-right" theme="dark" richColors />
       </TooltipProvider>
     </I18nProvider>

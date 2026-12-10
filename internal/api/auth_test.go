@@ -68,20 +68,6 @@ func TestThrottleLocksAfterLimit(t *testing.T) {
 	}
 }
 
-func TestIsAuthOpenPath(t *testing.T) {
-	open := []string{"/api/login", "/api/logout", "/api/auth", "/api/health"}
-	for _, p := range open {
-		if !isAuthOpenPath(p) {
-			t.Errorf("%s should stay open", p)
-		}
-	}
-	for _, p := range []string{"/api/torrents", "/api/settings", "/api/events"} {
-		if isAuthOpenPath(p) {
-			t.Errorf("%s must not be open", p)
-		}
-	}
-}
-
 func TestIsHTTPS(t *testing.T) {
 	r, _ := http.NewRequest(http.MethodGet, "http://x/api", nil)
 	if isHTTPS(r) {

@@ -14,8 +14,10 @@ services:
     environment:
       - FT_LISTEN_HOST=0.0.0.0
       - FT_LISTEN_PORT=7001
-      - FT_CACHE_MODE=ram
-      - FT_CACHE_SIZE_MB=1024
+      # FT_* variables win over the Settings screen at every start: set only
+      # what you want pinned. Cache mode is left to the UI on purpose.
+      # - FT_CACHE_MODE=ram
+      - FT_CACHE_SIZE_MB=1024    # pinned to match mem_limit below
       - FT_AUTH_PASSWORD=        # set to require a UI login (empty = open)
       - FT_API_TOKEN=            # optional bearer token for machine clients
     restart: unless-stopped

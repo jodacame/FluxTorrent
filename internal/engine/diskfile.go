@@ -48,7 +48,14 @@ func (e *Engine) OpenDiskFile(ctx context.Context, hash string, index int, clien
 			continue
 		}
 		m.mu.Lock()
+		if m.dropped || m.releasing {
+			// Released meanwhile: OpenStream, the fallback, retries on a
+			// fresh session.
+			m.mu.Unlock()
+			return "", nil, nil, false
+		}
 		m.readers++
+		m.cancelReleaseLocked()
 		m.played = time.Now()
 		m.mu.Unlock()
 		client.FileIndex = index

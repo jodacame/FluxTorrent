@@ -78,6 +78,7 @@ export interface Settings {
     utp: boolean;
     disconnectTimeoutSec: number;
   };
+  trackers: { autoAdd: boolean; list: string[] };
   limits: { maxActiveTorrents: number };
   compressed: { reject: boolean };
   disk: {
@@ -87,8 +88,45 @@ export interface Settings {
     deleteAfterPlayback: boolean;
   };
   noPeersTimeoutSec: number;
+  releaseDelaySec: number;
   apiToken: string;
 }
+
+// A setting an FT_* variable overrides at every boot. value is what the
+// variable sets (absent for secrets).
+export interface EnvLock {
+  field: string;
+  env: string;
+  value?: string;
+}
+
+export interface RestartStatus {
+  available: boolean;
+  pending: string[]; // JSON paths of saved settings waiting for a restart
+}
+
+// Settings-saved notifications, for views that depend on saved settings (the
+// restart control) without coupling them to the settings screen.
+const settingsEvents = new EventTarget();
+export const emitSettingsSaved = () => settingsEvents.dispatchEvent(new Event("saved"));
+export function onSettingsSaved(cb: () => void): () => void {
+  settingsEvents.addEventListener("saved", cb);
+  return () => settingsEvents.removeEventListener("saved", cb);
+}
+
+// Access-control settings (contract: docs/contracts/api/access-control.md).
+export interface Security {
+  strict: boolean;
+  playerKey: string;
+  trustedNetworks: string[];
+  allowedNetworks: string[];
+  trustedProxies: string[];
+  defaultTrustedProxies: string[];
+  yourIP: string;
+  authConfigured: boolean;
+}
+
+export type SecurityUpdate = Pick<Security, "strict" | "trustedNetworks" | "allowedNetworks" | "trustedProxies">;
 
 export interface AddResult {
   hash: string;
@@ -110,11 +148,26 @@ export interface Rule {
   note: string;
 }
 
+// In strict mode, playback links handed to external players must carry the
+// player key. Kept here so streamUrl stays a plain synchronous builder.
+let streamToken = "";
+export function setStreamToken(sec: Pick<Security, "strict" | "playerKey"> | null) {
+  streamToken = sec?.strict ? sec.playerKey : "";
+}
+
 // Notified when an authenticated request comes back 401 (session expired/missing),
 // so the app can drop back to the login screen.
 let onUnauthorized: (() => void) | null = null;
 export function setUnauthorizedHandler(fn: (() => void) | null) {
   onUnauthorized = fn;
+}
+
+// ApiError is thrown for a non-2xx answer; status lets callers tell cases apart
+// without parsing the message.
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
 }
 
 async function j<T>(res: Response): Promise<T> {
@@ -127,7 +180,7 @@ async function j<T>(res: Response): Promise<T> {
     } catch {
       /* ignore */
     }
-    throw new Error(msg);
+    throw new ApiError(msg, res.status);
   }
   return res.json() as Promise<T>;
 }
@@ -149,6 +202,9 @@ export const api = {
   remove: (hash: string, withFiles: boolean) =>
     fetch(`/api/torrents/${hash}${withFiles ? "?withFiles=true" : ""}`, { method: "DELETE" }),
   getSettings: () => fetch("/api/settings").then((r) => j<Settings>(r)),
+  // Settings that FT_* variables override at every boot (field = JSON path).
+  getSettingsEnv: () =>
+    fetch("/api/settings/env").then((r) => j<{ locked: EnvLock[] }>(r)),
   putSettings: (s: Settings) =>
     fetch("/api/settings", {
       method: "PUT",
@@ -162,6 +218,10 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(rules),
     }).then((r) => j<Rule[]>(r)),
+  // Whether a restart can be offered, and which saved settings wait for one.
+  getRestart: () => fetch("/api/restart").then((r) => j<RestartStatus>(r)),
+  // Restart the server so restart-only settings apply (needs a login or token).
+  restart: () => fetch("/api/restart", { method: "POST" }).then((r) => j<{ status: string }>(r)),
   health: () => fetch("/api/health").then((r) => j<{ version: string; uptime: number; activeTorrents: number; cacheMode: string }>(r)),
   disk: () =>
     fetch("/api/disk").then((r) =>
@@ -176,7 +236,17 @@ export const api = {
       j<{ removed: number; freedBytes: number }>(r)
     ),
   streamUrl: (hash: string, index: number) =>
-    `${location.origin}/stream/${hash}/${index}`,
+    `${location.origin}/stream/${hash}/${index}` + (streamToken ? `?token=${encodeURIComponent(streamToken)}` : ""),
+
+  getSecurity: () => fetch("/api/security").then((r) => j<Security>(r)),
+  putSecurity: (u: SecurityUpdate) =>
+    fetch("/api/security", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(u),
+    }).then((r) => j<Security>(r)),
+  rotatePlayerKey: () => fetch("/api/security/player-key", { method: "POST" }).then((r) => j<Security>(r)),
+  deletePlayerKey: () => fetch("/api/security/player-key", { method: "DELETE" }).then((r) => j<Security>(r)),
 
   authStatus: () => fetch("/api/auth").then((r) => j<AuthStatus>(r)),
   login: async (password: string) => {

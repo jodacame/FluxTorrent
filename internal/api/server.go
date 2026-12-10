@@ -7,12 +7,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log"
+	"mime"
 	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jodacame/fluxtorrent/internal/config"
@@ -27,11 +30,21 @@ type Server struct {
 	hub   *hub
 	auth  *authState
 	start time.Time
+
+	// restart, when set, asks the process to restart itself (EnableRestart).
+	restart func()
+	// bootNet is the network config the BitTorrent client started with: the
+	// client-level options only change on restart (restartPending).
+	bootNet config.Net
+
+	// secMu serializes read-modify-write updates of the security settings
+	// (PUT /api/security and key rotation) so neither loses the other's change.
+	secMu sync.Mutex
 }
 
 // New builds the API server. ui is the embedded web/dist filesystem (may be nil).
 func New(eng *engine.Engine, store *config.Store, ui fs.FS) *Server {
-	s := &Server{eng: eng, store: store, ui: ui, hub: newHub(), auth: newAuthState(), start: time.Now()}
+	s := &Server{eng: eng, store: store, ui: ui, hub: newHub(), auth: newAuthState(), start: time.Now(), bootNet: store.Get().Net}
 	go s.hub.run()
 	go s.broadcastLoop()
 	return s
@@ -50,7 +63,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /stream/{hash}/{index}", s.stream)
 
 	mux.HandleFunc("GET /api/settings", s.getSettings)
+	mux.HandleFunc("GET /api/settings/env", s.getSettingsEnv)
+	mux.HandleFunc("GET /api/restart", s.getRestart)
+	mux.HandleFunc("POST /api/restart", s.postRestart)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	mux.HandleFunc("GET /api/security", s.getSecurity)
+	mux.HandleFunc("PUT /api/security", s.putSecurity)
+	mux.HandleFunc("POST /api/security/player-key", s.rotatePlayerKey)
+	mux.HandleFunc("DELETE /api/security/player-key", s.deletePlayerKey)
 	mux.HandleFunc("GET /api/rules", s.getRules)
 	mux.HandleFunc("PUT /api/rules", s.putRules)
 
@@ -66,13 +86,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 
 	// Drop-in compatibility for existing clients (point them here unchanged):
-	s.registerTorrServer(mux)   // TorrServer (MatriX) — /echo, /torrents, /stream, /play
-	s.registerTorrent2HTTP(mux) // torrent2http (Kodi/Quasar) — /status, /ls, /files, /get
+	s.registerTorrServer(mux)    // TorrServer (MatriX) — /echo, /torrents, /stream, /play
+	s.registerTorrent2HTTP(mux)  // torrent2http (Kodi/Quasar) — /status, /ls, /files, /get
+	s.registerStremioServer(mux) // Stremio server info — /settings (GET), /network-info, ...
 
 	// Root handler: Stremio streaming-server compat (root-level paths) → SPA.
 	mux.Handle("/", s.rootHandler())
 
-	h := s.withAuth(s.withCORS(mux))
+	// CORS first so a browser preflight is answered before any credential is
+	// asked for; access control then guards every real request.
+	h := s.withCORS(s.withAccess(mux))
 	if httpLogOn {
 		h = s.withLogging(h) // FT_HTTP_LOG=1 — per-request logging for debugging clients
 	}
@@ -80,7 +103,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 // --- middleware ---
-// withAuth lives in auth.go.
+// withAccess lives in access.go.
 
 func (s *Server) withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +213,7 @@ func (w *meterRW) Flush() {
 func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, hash string, index int) {
 	reqStart := parseRangeStart(r.Header.Get("Range"))
 
-	client := engine.StreamClient{Addr: clientAddr(r), Agent: r.UserAgent()}
+	client := engine.StreamClient{Addr: s.clientAddr(r), Agent: r.UserAgent()}
 
 	// Fully downloaded files go straight from disk via http.ServeFile (kernel
 	// sendfile) — byte-identical to a plain static file server. The torrent
@@ -212,26 +235,70 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, hash string
 		return
 	}
 
+	// HEAD only describes the file: it needs metadata, never data (headStream).
+	if r.Method == http.MethodHead {
+		s.headStream(w, r, hash, index)
+		return
+	}
+
 	sr, err := s.eng.OpenStream(r.Context(), hash, index, reqStart, client)
 	if err != nil {
-		switch {
-		case errors.Is(err, engine.ErrNoPeers):
-			writeErr(w, http.StatusGatewayTimeout, "Couldn't find anyone sharing this right now. Try again or pick a different source.")
-		case errors.Is(err, engine.ErrNotFound):
-			writeErr(w, http.StatusNotFound, err.Error())
-		default:
-			writeErr(w, http.StatusBadGateway, err.Error())
-		}
+		writeStreamErr(w, err)
 		return
 	}
 	defer sr.Close()
 
-	h := w.Header()
+	setStreamHeaders(w.Header(), hash, sr.Name)
+	http.ServeContent(&meterRW{ResponseWriter: w, onWrite: sr.OnWrite}, r, sr.Name, sr.ModTime, sr.ReadSeeker)
+}
+
+// headStream answers HEAD with exactly the headers GET would send (type, ETag,
+// Content-Length, Range → 206 + Content-Range) as soon as the metadata is
+// known. It opens no reader and waits for no byte, so a player's probe neither
+// stalls on peers nor shows up as a client. The metadata wait is bounded by the
+// source timeout instead of the request, so a probe gets an answer.
+func (s *Server) headStream(w http.ResponseWriter, r *http.Request, hash string, index int) {
+	ctx, cancel := context.WithTimeout(r.Context(), headWait(s.store.Get()))
+	defer cancel()
+	meta, err := s.eng.FileInfo(ctx, hash, index)
+	if err != nil {
+		writeStreamErr(w, err)
+		return
+	}
+	setStreamHeaders(w.Header(), hash, meta.Name)
+	if w.Header().Get("Content-Type") == "" {
+		// GET sniffs the first bytes; HEAD has none, so it names the type by
+		// extension (only reached for non-media files).
+		ct := mime.TypeByExtension(filepath.Ext(meta.Name))
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		w.Header().Set("Content-Type", ct)
+	}
+	// ServeContent writes no body for HEAD; the zero reader only gives it the size.
+	http.ServeContent(w, r, meta.Name, meta.ModTime, io.NewSectionReader(zeroReaderAt{}, 0, meta.Length))
+}
+
+// headWait bounds how long a HEAD waits for metadata: the source timeout, the
+// same patience a GET gets before it reports that nobody is sharing.
+func headWait(cfg config.Settings) time.Duration {
+	return time.Duration(cfg.NoPeersTimeoutSec) * time.Second
+}
+
+type zeroReaderAt struct{}
+
+func (zeroReaderAt) ReadAt(p []byte, _ int64) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+// setStreamHeaders sets the headers every stream response shares.
+func setStreamHeaders(h http.Header, hash, name string) {
 	// Correct media MIME by extension before ServeContent (which only sniffs when
 	// Content-Type is unset). Go's sniffer mislabels Matroska as `video/webm`,
 	// making players reject non-WebM codecs (HEVC/x264 in MKV). TorrServer maps
 	// explicitly too.
-	if ct := mediaContentType(sr.Name); ct != "" {
+	if ct := mediaContentType(name); ct != "" {
 		h.Set("Content-Type", ct)
 	}
 	// Match TorrServer's streaming response so the same players behave the same:
@@ -243,9 +310,18 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, hash string
 	h.Set("transferMode.dlna.org", "Streaming")
 	// Strong ETag (hash/path, hex) exactly like TorrServer — lets players that
 	// correlate Range connections to one resource see the same identity.
-	h.Set("ETag", `"`+hex.EncodeToString([]byte(hash+"/"+sr.Name))+`"`)
+	h.Set("ETag", `"`+hex.EncodeToString([]byte(hash+"/"+name))+`"`)
+}
 
-	http.ServeContent(&meterRW{ResponseWriter: w, onWrite: sr.OnWrite}, r, sr.Name, sr.ModTime, sr.ReadSeeker)
+func writeStreamErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, engine.ErrNoPeers):
+		writeErr(w, http.StatusGatewayTimeout, "Couldn't find anyone sharing this right now. Try again or pick a different source.")
+	case errors.Is(err, engine.ErrNotFound):
+		writeErr(w, http.StatusNotFound, err.Error())
+	default:
+		writeErr(w, http.StatusBadGateway, err.Error())
+	}
 }
 
 // mediaContentType returns the MIME type for a media/subtitle file by extension,
@@ -291,10 +367,74 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.store.Get())
 }
 
+// EnableRestart turns on POST /api/restart; request is called (once per
+// accepted request) after the response is written. Without it the endpoint
+// answers 501.
+func (s *Server) EnableRestart(request func()) { s.restart = request }
+
+// postRestart restarts FluxTorrent so client-level settings (BitTorrent port,
+// DHT, IPv6, µTP, encryption) take effect. It is refused on an install with no
+// authentication: there any web page could trigger it with a simple cross-site
+// POST, turning it into a denial of service.
+func (s *Server) postRestart(w http.ResponseWriter, r *http.Request) {
+	if !s.authConfigured() {
+		writeErr(w, http.StatusForbidden, "restart from the UI needs a login password or an API token")
+		return
+	}
+	if s.restart == nil {
+		writeErr(w, http.StatusNotImplemented, "restart is not available on this platform")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "restarting"})
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	s.restart()
+}
+
+// getRestart tells the UI whether it can offer a restart and which saved
+// settings are waiting for one.
+func (s *Server) getRestart(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"available": s.restart != nil && s.authConfigured(),
+		"pending":   restartPending(s.bootNet, s.store.Get().Net),
+	})
+}
+
+// restartPending lists the client-level settings (as JSON paths) whose saved
+// value differs from the one the running BitTorrent client started with.
+func restartPending(boot, now config.Net) []string {
+	pending := []string{}
+	add := func(changed bool, field string) {
+		if changed {
+			pending = append(pending, field)
+		}
+	}
+	add(boot.BTPort != now.BTPort, "net.btPort")
+	add(boot.DHT != now.DHT, "net.dht")
+	add(boot.EncryptHeaders != now.EncryptHeaders, "net.encryptHeaders")
+	add(boot.UTP != now.UTP, "net.utp")
+	add(boot.IPv6 != now.IPv6, "net.ipv6")
+	return pending
+}
+
+// getSettingsEnv lists the settings that FT_* variables override at every boot.
+// It is separate from GET /api/settings so that response keeps its exact shape,
+// and PUT never sees (or stores) it.
+func (s *Server) getSettingsEnv(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"locked": config.EnvLocks()})
+}
+
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var cfg config.Settings
 	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid settings body")
+		return
+	}
+	// Strict mode must always keep an admin credential, or nobody could manage
+	// the server any more (access-control contract, rule 4).
+	if cfg.APIToken == "" && s.store.Get().APIToken != "" && !s.auth.loginEnabled() && s.store.Security().Strict {
+		writeErr(w, http.StatusConflict, "strict mode is on and the API token is the only admin credential: turn strict mode off before removing it")
 		return
 	}
 	if err := s.store.Put(cfg); err != nil {
@@ -349,19 +489,7 @@ func (s *Server) broadcastLoop() {
 // --- helpers ---
 
 // Version is set at build time via -ldflags, defaults below.
-var Version = "0.3.0"
-
-// clientAddr returns the player's source address, honoring X-Forwarded-For when
-// FluxTorrent sits behind a reverse proxy.
-func clientAddr(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if i := strings.IndexByte(xff, ','); i > 0 {
-			return strings.TrimSpace(xff[:i])
-		}
-		return strings.TrimSpace(xff)
-	}
-	return r.RemoteAddr
-}
+var Version = "0.4.0"
 
 func parseRangeStart(h string) int64 {
 	if !strings.HasPrefix(h, "bytes=") {

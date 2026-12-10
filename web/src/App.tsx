@@ -11,9 +11,12 @@ import {
   X,
   LogOut,
 } from "lucide-react";
-import { api, connectEvents, type TorrentInfo } from "./api";
+import { api, connectEvents, setStreamToken, type TorrentInfo } from "./api";
 import { copyText, shortName } from "./util";
 import { useI18n } from "./i18n";
+import { useConfirm } from "@/components/ConfirmDialog";
+import { RestartHeaderButton } from "@/components/RestartControl";
+import { useHashRoute } from "@/hooks/use-hash-route";
 import { useIsDesktop } from "@/hooks/use-media-query";
 import { useDefaultLayout } from "react-resizable-panels";
 import {
@@ -30,10 +33,12 @@ import { Sidebar, type Filter } from "@/components/Sidebar";
 import { TorrentTable } from "@/components/TorrentTable";
 import { DetailPanel } from "@/components/DetailPanel";
 import { RulesEditor } from "@/components/RulesEditor";
-import { SettingsView } from "@/components/SettingsView";
+import { SettingsView } from "@/components/settings/SettingsView";
 import { StatusBar, type DiskInfo } from "@/components/StatusBar";
 
 export type View = "library" | "rules" | "settings";
+
+const VIEWS: View[] = ["library", "rules", "settings"];
 
 export default function App({
   authEnabled = false,
@@ -43,8 +48,12 @@ export default function App({
   onLogout?: () => void;
 } = {}) {
   const { t } = useI18n();
+  const confirm = useConfirm();
   const [torrents, setTorrents] = useState<TorrentInfo[]>([]);
-  const [view, setView] = useState<View>("library");
+  // The view (and the settings section) live in the URL, so a reload keeps them.
+  const [route, navigate] = useHashRoute();
+  const view: View = VIEWS.includes(route[0] as View) ? (route[0] as View) : "library";
+  const setView = (v: View) => (v === "library" ? navigate() : navigate(v));
   const [filter, setFilter] = useState<Filter>("all");
   const [selected, setSelected] = useState<string | null>(null);
   const [link, setLink] = useState("");
@@ -66,6 +75,7 @@ export default function App({
 
   useEffect(() => {
     api.health().then((h) => setVersion(h.version)).catch(() => {});
+    api.getSecurity().then(setStreamToken).catch(() => {});
     api.list().then(ingest).catch(() => {});
     const off = connectEvents((e) => {
       if (e.type === "stats") ingest(e.torrents);
@@ -112,9 +122,14 @@ export default function App({
     if (ok) toast.success(t("toast.copied"));
     else toast.error(t("toast.copyFailed"));
   };
-  const remove = (x: TorrentInfo, withFiles = false) => {
-    const msg = t(withFiles ? "confirm.deleteFiles" : "confirm.delete", { name: shortName(x.name) });
-    if (confirm(msg)) api.remove(x.hash, withFiles);
+  const remove = async (x: TorrentInfo, withFiles = false) => {
+    const ok = await confirm({
+      title: t(withFiles ? "confirm.deleteFiles" : "confirm.delete", { name: shortName(x.name) }),
+      description: withFiles ? t("confirm.deleteFilesHelp") : undefined,
+      confirmLabel: t(withFiles ? "confirm.removeFiles" : "confirm.remove"),
+      destructive: true,
+    });
+    if (ok) api.remove(x.hash, withFiles);
   };
 
   const filtered = useMemo(() => {
@@ -166,7 +181,7 @@ export default function App({
     view === "rules" ? (
       <RulesEditor />
     ) : view === "settings" ? (
-      <SettingsView />
+      <SettingsView section={route[1]} onSection={(id) => navigate("settings", id)} />
     ) : isDesktop ? (
       <ResizablePanelGroup
         orientation="vertical"
@@ -254,6 +269,7 @@ export default function App({
           {t("chrome.live")}
         </div>
 
+        <RestartHeaderButton />
         {authEnabled && (
           <ToolbarAction
             label={t("auth.logout")}

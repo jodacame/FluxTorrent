@@ -14,7 +14,7 @@ COPY web/ ./
 RUN npm run build
 
 # ---------- stage 2: cross-compile the Go binary (UI embedded) ----------
-FROM --platform=$BUILDPLATFORM golang:1.23-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -26,8 +26,10 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w" -o /out/fluxtorrent ./cmd/fluxtorrent
 
 # ---------- stage 3: runtime (target arch) ----------
-FROM alpine:3.20
-RUN apk add --no-cache ca-certificates
+FROM alpine:3.24
+# Upgrade base packages so security fixes published after the base image was
+# cut are in every build.
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
 COPY --from=build /out/fluxtorrent /usr/local/bin/fluxtorrent
 # Runs as root so bind-mounted /config and /downloads "just work" regardless of
 # host ownership (standard for self-hosted media containers). Drop privileges

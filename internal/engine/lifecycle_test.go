@@ -2,10 +2,12 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -197,5 +199,116 @@ func TestLockHashReleasesEntries(t *testing.T) {
 	eng.hashMu.Unlock()
 	if n != 0 {
 		t.Fatalf("hashLocks retained %d entries, want 0", n)
+	}
+}
+
+// A bare infohash must never overwrite a stored magnet / .torrent URL: that link
+// carries the trackers a later wake needs.
+func TestRecordLinkKeepsStoredLink(t *testing.T) {
+	eng := newTestEngine(t)
+	const hash = "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c"
+	if got := recordLink(eng.store, hash, hash); got != hash {
+		t.Errorf("unknown hash: got %q, want the bare hash", got)
+	}
+	if err := eng.store.SaveTorrent(config.TorrentRecord{Hash: hash, Link: "http://tracker/x.torrent"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := recordLink(eng.store, hash, strings.ToUpper(hash)); got != "http://tracker/x.torrent" {
+		t.Errorf("bare hash replaced the stored link: %q", got)
+	}
+	magnet := "magnet:?xt=urn:btih:" + hash
+	if got := recordLink(eng.store, hash, magnet); got != magnet {
+		t.Errorf("a full link must be stored as given, got %q", got)
+	}
+}
+
+// A stream request that arrives while an Add of the same hash is still waiting
+// for metadata must wait for it, not answer "unknown torrent" (T-12).
+func TestEnsureWaitsForAnAddInProgress(t *testing.T) {
+	eng := newTestEngine(t)
+
+	payload := filepath.Join(t.TempDir(), "movie.mkv")
+	if err := os.WriteFile(payload, make([]byte, 256<<10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info := metainfo.Info{PieceLength: 256 << 10}
+	if err := info.BuildFromFilePath(payload); err != nil {
+		t.Fatal(err)
+	}
+	infoBytes, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ih := metainfo.HashBytes(infoBytes)
+	hash := ih.HexString()
+
+	// Add by bare hash: no peers, so it waits for metadata until we supply it.
+	addCtx, cancelAdd := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelAdd()
+	addDone := make(chan error, 1)
+	go func() { _, err := eng.Add(addCtx, hash); addDone <- err }()
+
+	// Wait until the Add holds its torrent.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, ok := eng.cl.Torrent(ih); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Add never registered its torrent with the client")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	ensureDone := make(chan error, 1)
+	go func() { _, err := eng.Ensure(context.Background(), hash); ensureDone <- err }()
+	select {
+	case err := <-ensureDone:
+		t.Fatalf("Ensure returned before the Add finished: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	tor, _ := eng.cl.Torrent(ih)
+	if err := tor.SetInfoBytes(infoBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-addDone; err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	select {
+	case err := <-ensureDone:
+		if err != nil {
+			t.Fatalf("Ensure after the Add: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Ensure still waiting after the Add finished")
+	}
+}
+
+// With an Add in progress and a caller that gives up first, Ensure reports the
+// metadata wait (a 502 like any metadata timeout), not "unknown" (404).
+func TestEnsureGivesUpOnAnAddInProgress(t *testing.T) {
+	eng := newTestEngine(t)
+	const hash = "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c"
+	addCtx, cancelAdd := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelAdd()
+	go func() { _, _ = eng.Add(addCtx, hash) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		eng.hashMu.Lock()
+		_, busy := eng.hashLocks[hash]
+		eng.hashMu.Unlock()
+		if busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Add never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := eng.Ensure(ctx, hash); !errors.Is(err, ErrNoMeta) {
+		t.Fatalf("want ErrNoMeta, got %v", err)
 	}
 }

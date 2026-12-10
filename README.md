@@ -92,7 +92,7 @@ It's all configurable (or off) in **Settings → Private trackers**.
 - 🔌 **Drop-in compatible** — speaks **TorrServer**, **Stremio** and **torrent2http** APIs, so existing clients just re-point. ([details](docs/COMPATIBILITY.md))
 - 🖥️ **Web UI** — sortable torrent table, resizable panels, detail tabs, live WebSocket stats, **dark theme**, **multi-language (es/en, extensible)**.
 - 👁️ **Full visibility** — mode (streaming vs sharing), rule target, source (seeders) and **which client is playing** (player + IP), at a glance.
-- 🚦 **Speed & network control** — global download/upload caps, connection limit, DHT/IPv6/µTP, header encryption, idle disconnect timeout.
+- 🚦 **Speed & network control** — global download/upload caps, connection limit, DHT/IPv6/µTP, header encryption, idle disconnect timeout, optional public trackers for public torrents (never kept on private ones).
 - 🪶 **Single binary, single container** — UI embedded via `go:embed`, ~25 MB image, ultra-light at idle, graceful shutdown.
 
 |  |  |
@@ -119,10 +119,12 @@ FluxTorrent is a **focused single-purpose engine**, not a media center.
 | Modern web UI | ✅ | ⚠️ basic | ✅ (full app) | ❌ |
 | Speaks **other servers' APIs** | ✅ TorrServer · Stremio · torrent2http | — | — | — |
 | See the playing client (player + IP) | ✅ | ❌ | ❌ | ❌ |
+| Safe to expose (login, player key, network allow-list) | ✅ opt-in | ⚠️ basic auth | ❌ | ❌ |
+| Disk cap + automatic clean-up | ✅ | ⚠️ | ⚠️ | ❌ |
 | Transcoding | ❌ *(by design)* | ❌ | ✅ | ❌ |
 | Catalogs / indexers / addons | ❌ *(by design)* | ❌ | ✅ | ❌ |
 | Single binary / small container | ✅ ~25 MB | ✅ | ⚠️ bundled with app | ✅ |
-| Ecosystem & maturity | 🆕 new, small | 🏆 large, battle-tested | 🏆 huge | mature but niche |
+| Ecosystem & maturity | 🌱 young, tested with [real clients](docs/COMPATIBILITY.md#tested-apps) | 🏆 large, battle-tested | 🏆 huge | mature but niche |
 
 **Be honest with yourself about what you need:**
 
@@ -130,9 +132,11 @@ FluxTorrent is a **focused single-purpose engine**, not a media center.
 - Want the **most battle-tested** option with the widest Android/Kodi client support and a big
   community? → **TorrServer**.
 - Want a **focused, memory-bounded engine** that's a good citizen on **private trackers**, has
-  **per-source rules** and a clean UI, and **drops into clients built for the tools above**?
-  → that's where **FluxTorrent** aims to shine. It's newer and its ecosystem is smaller — that's
-  the honest trade-off.
+  **per-source rules**, a clean UI, can be **safely exposed** behind a reverse proxy, and
+  **drops into clients built for the tools above** (Stremio, TorrServe, Lampa, add-ons like Moisa)?
+  → that's where **FluxTorrent** aims to shine. Its community is still smaller than TorrServer's
+  and a few TorrServer extras are not served (see [Tested apps](docs/COMPATIBILITY.md#tested-apps))
+  — that's the honest trade-off.
 
 ## 🚀 Quick start (Docker, recommended)
 
@@ -142,7 +146,6 @@ docker run -d --name fluxtorrent \
   -p 42069:42069 \
   -v "$PWD/config:/config" \
   -v "$PWD/downloads:/downloads" \
-  -e FT_CACHE_MODE=ram \
   --restart unless-stopped \
   ghcr.io/jodacame/fluxtorrent:latest
 ```
@@ -164,7 +167,8 @@ services:
       - ./config:/config         # ← settings, rules, seed/ratio state (bbolt db)
       - ./downloads:/downloads   # ← downloaded files (disk-cache mode only)
     environment:
-      - FT_CACHE_MODE=ram        # ram = stream only · disk = save to disk
+      # FT_* variables win over the Settings screen at every start: set only what
+      # you want pinned. Cache mode (RAM or disk) is chosen in Settings → Storage.
       - FT_CACHE_SIZE_MB=1024
       - FT_AUTH_PASSWORD=        # set to require a UI login (empty = open)
       - FT_API_TOKEN=            # optional bearer token for machine clients
@@ -190,13 +194,22 @@ persist there, which is what enables seeding and resume. Your `keepSeed` ratio/t
 lives in `/config`, so private-tracker seeding continues across restarts.
 
 > **Migrating from another server?** Run FluxTorrent on the same port your client used
-> (`-e FT_LISTEN_PORT=8090 -p 8090:8090`) and existing TorrServer/Stremio clients keep working
-> unchanged — saved stream URLs resolve as-is. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+> (`-e FT_LISTEN_PORT=8090 -p 8090:8090`) and existing TorrServer/Stremio clients keep adding and
+> playing unchanged — saved stream URLs resolve as-is. The apps we tested, and the extras some of
+> them use that FluxTorrent does not serve, are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md#tested-apps).
 
 ## Configuration
 
 Everything is editable in the **Settings** screen (with a built-in help guide) and persisted to
-`/config`. It can also be booted from environment variables:
+`/config`. It can also be booted from environment variables. A variable that maps to a setting
+wins at **every** start: the Settings screen marks those fields "Set by FT_…", and a change made
+there only lasts until the next restart (remove the variable to manage it from the UI).
+
+Network options marked **"Applies on restart"** (BitTorrent port, DHT, IPv6, µTP, encryption) need a
+restart: use the **Restart** button in the top bar (it turns amber and says "Restart to apply" when a saved
+setting is waiting for one) or **Settings → Network → Restart**. It is only available when a login password or an API
+token is set, so a random web page cannot restart an open install. If you change the BitTorrent
+port in Docker, change the port mapping (`42069:42069`) to match.
 
 | Env var | Default | Description |
 |---|---|---|
@@ -210,11 +223,15 @@ Everything is editable in the **Settings** screen (with a built-in help guide) a
 | `FT_API_TOKEN` | _(empty)_ | Optional `Authorization: Bearer <token>` for `/api/*` (machine clients) |
 | `FT_AUTH_PASSWORD` | _(empty)_ | Set to require a **password login** on the UI + `/api/*`. Empty = no login |
 | `FT_AUTH_SESSION_HOURS` | `168` | How long a UI login stays valid (session cookie lifetime) |
+| `FT_ACCESS_RESET` | _(empty)_ | `1` = at boot, turn **strict mode off** and clear **allowed networks** (use it if you locked yourself out, then remove it: it applies at every start while set) |
 | `FT_CONFIG_DIR` | `/config` | Where the bbolt DB lives |
 
 From the UI you can also tune: download/upload speed limits, max active torrents, no-peers
 timeout, seeding defaults, the disk folder, and an **Advanced** section — DHT, connection
 limit, **force header encryption**, IPv6, µTP, and an idle **disconnect timeout**.
+**Auto-add trackers to public torrents** (off by default) adds an editable list of public
+trackers so a torrent sent as a bare hash (Moisa and other TorrServer apps) finds peers in
+seconds instead of waiting on DHT; a torrent that turns out private never keeps them.
 
 ### Memory budget (RAM mode)
 
@@ -251,7 +268,7 @@ environment:
 
 - **Empty (default) → no login**, everything stays open (unchanged behavior).
 - **Set → a login screen gates the UI.** A successful login issues an **HttpOnly,
-  SameSite** session cookie (marked **`Secure`** automatically when served over HTTPS),
+  SameSite=Strict** session cookie (marked **`Secure`** automatically when served over HTTPS),
   valid for `FT_AUTH_SESSION_HOURS` (default **168 h / 7 days**). There is **no password
   recovery** — it's the value of the env var; change the variable and restart to rotate it.
 - Login attempts are **rate-limited per IP** (5 failures → a short lockout) and the
@@ -264,7 +281,39 @@ environment:
   session. Either a valid session **or** the bearer token is accepted.
 
 > Going public? Always put it behind **TLS** (a reverse proxy) so the session cookie is
-> `Secure`, and prefer a **VPN** when you can. See [Security](#security).
+> `Secure`, turn on **strict mode** (below), and prefer a **VPN** when you can. See [Security](#security).
+
+### Exposing FluxTorrent to the internet (strict mode)
+
+At home, players need no credentials and nothing changes. Before you open FluxTorrent to
+the internet, go to **Settings → Access & security**:
+
+1. Set **`FT_AUTH_PASSWORD`** (or an API token) first — strict mode needs an admin credential.
+2. **Create a player key.** It can only **play and add** torrents; it can never change
+   settings, delete anything or reach `/api/*`. Rotate it any time (old links stop working).
+3. Turn on **Require a key for players**. Every stream and player-compat request (`/stream`,
+   `/play`, `/torrents`, `/settings`, torrent2http and Stremio routes) then needs the key.
+   `/api/health`, `/echo`, the login flow and the UI bundle stay public.
+4. Optional: **Trusted networks** (e.g. `192.168.1.0/24`) — players there need no key, so
+   saved links at home keep working. **Allowed networks** — refuse every other address,
+   even with a key (loopback is always allowed for the health check).
+
+How a player sends the key — pick what your client supports:
+
+| Client takes… | Use |
+|---|---|
+| A server base URL (Stremio-style add-ons, Nuvio) | `https://your-host/k/<key>` |
+| A single link | `…/stream/<hash>/0?token=<key>` |
+| A user + password (TorrServer apps) | any user, the key as the password (HTTP Basic) |
+| Custom headers | `Authorization: Bearer <key>` |
+
+Behind a reverse proxy, FluxTorrent reads the real client address from `X-Forwarded-For`
+**only** when the request comes from a trusted proxy (default: local and private
+networks). A client on a public address can't fake its own, but with the default list
+any machine on your LAN or Docker network can: when you expose FluxTorrent, set
+**Trusted proxies** to your proxy's address and make the proxy send `X-Forwarded-For`.
+Locked yourself out? Start once with `FT_ACCESS_RESET=1`, then remove the variable (it
+applies at every start while it is set).
 
 ### Disk cleanup (disk mode)
 
@@ -302,7 +351,10 @@ Rules are evaluated **in order, first match wins** (edit them in the **Rules** s
 - **`prefer`** — bias peer selection / keep-alive priority.
 - Any rule can also set a **per-torrent connection cap** (override), handy for private trackers.
 
-Anything that matches no rule simply **streams in RAM** and is dropped after playback.
+Anything that matches no rule simply **streams in RAM** and is dropped after playback: a minute
+after the player closes its last connection (Settings → Playback → *Keep after the player stops*;
+`0` releases at once). Players reconnect on every seek or pause, so the wait keeps those instant
+instead of finding peers again. An explicit `drop` from a client still releases at once.
 
 ## Compatibility
 
@@ -313,7 +365,7 @@ already built for them work here unchanged:
 | Server | Transparency | Notes |
 |---|---|---|
 | **TorrServer** (MatriX) | Full | `/echo`, `/torrents`, `/stream`, `/play`, `/settings` |
-| **Stremio** (streaming server) | Full | root-level `/{infoHash}/{fileIdx}`, `/create`, `/stats.json` |
+| **Stremio** (streaming server) | Playback | the app sees it as its streaming server; no transcoding or subtitle helpers |
 | **torrent2http** (Kodi/Quasar) | Best-effort | single-torrent API; targets `?hash=` or the latest torrent |
 
 Full endpoint mapping and the list of clients that work unchanged:
@@ -331,7 +383,12 @@ POST   /api/torrents/:hash/drop
 DELETE /api/torrents/:hash  (?withFiles=true)
 GET    /stream/:hash/:index → Range-capable video bytes  ← players
 GET/PUT /api/settings
+GET    /api/settings/env    → settings fixed by FT_* variables { locked:[{field,env}] }
+GET    /api/restart         → { available, pending:[fields waiting for a restart] }
+POST   /api/restart         → 202, restarts in place (needs a password or API token; 403 otherwise)
 GET/PUT /api/rules
+GET/PUT /api/security       → strict mode, trusted/allowed networks, trusted proxies
+POST   /api/security/player-key   → new player key · DELETE removes it
 WS     /api/events          → live { type:"stats", torrents:[…] }
 GET    /api/health
 ```
@@ -340,7 +397,7 @@ The stream URL is **stable and token-free** so saved player URLs survive restart
 
 ## Building from source
 
-Requires Go 1.23+ and Node 18+.
+Requires Go 1.27+ and Node 18+.
 
 ```bash
 # 1. build the embedded UI
@@ -392,12 +449,15 @@ reach the port can control it.
   for machine clients (scripts, integrations). Either a valid session or the bearer
   token is accepted.
 - Both guard the **UI, all `/api/*`, and the mutating player-compat actions**
-  (`rem`/`set` on `/torrents`, `set` on `/settings`). What a player actually needs to
-  play — `add`/`get`/`drop`, `/stream`, `/echo` — **stays open by design** so external
-  players (Kodi/Stremio/VLC) work without credentials. Stream URLs require the torrent
-  infohash, which is effectively unguessable.
-- To expose it publicly, **always add TLS** (a reverse proxy) and prefer keeping it
-  behind a **VPN** when you can.
+  (`rem`/`set` on `/torrents`, `set` on `/settings`). By default what a player needs to
+  play — `add`/`get`/`drop`, `/stream`, `/echo` — **stays open** so external players
+  (Kodi/Stremio/VLC) work without credentials on a home network.
+- **Strict mode** (opt-in, Settings → Access & security) closes the player routes too:
+  they then need the **player key** or a **trusted network**, and an optional
+  **allow-list** of networks refuses everyone else. See
+  [Exposing FluxTorrent to the internet](#exposing-fluxtorrent-to-the-internet-strict-mode).
+- To expose it publicly, **always add TLS** (a reverse proxy), turn on strict mode, and
+  prefer keeping it behind a **VPN** when you can.
 
 Full details and how to report vulnerabilities: **[SECURITY.md](SECURITY.md)**.
 

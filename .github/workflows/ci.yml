@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
+          go-version: "1.27"
       # the embedded UI isn't committed; provide a placeholder so go:embed compiles
       - run: mkdir -p web/dist && touch web/dist/.gitkeep
       - run: go vet ./...

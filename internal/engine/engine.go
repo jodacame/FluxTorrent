@@ -124,6 +124,16 @@ type managed struct {
 	// anacrolix punishes with an "already closed" panic (lifecycle.go).
 	dropped bool
 
+	// Pending release after the last stream closed (Settings.ReleaseDelaySec).
+	// releaseGen bumps whenever a pending release is cancelled, so a timer that
+	// already fired can tell it is stale.
+	releaseGen   uint64
+	releaseTimer *time.Timer
+	// releasing is set, under the per-hash lock, once a release has committed
+	// to drop this session: a reader that got it from Ensure just before must
+	// not register on it (errSessionGone) and Ensure no longer returns it.
+	releasing bool
+
 	// keepSeed accounting (persisted so ratio/time survive restarts, SPEC §8).
 	baseUp         int64     // bytes uploaded in prior sessions
 	baseDown       int64     // bytes downloaded in prior sessions
@@ -194,6 +204,10 @@ type Engine struct {
 	cl    *torrent.Client
 	store *config.Store
 	ram   *ramStore
+
+	// closed is set first thing in Close so a pending release timer that fires
+	// during shutdown does nothing.
+	closed atomic.Bool
 
 	// disk storage is created lazily so a pure-RAM setup never touches the disk
 	// path (no piece-completion db in /downloads). Created on first disk torrent.
@@ -316,8 +330,14 @@ func setLimiter(l *rate.Limiter, kbps int) {
 
 // Close drops all torrents and shuts the client down (SPEC §9 graceful shutdown).
 func (e *Engine) Close() {
+	if e.closed.Swap(true) {
+		return // already closed
+	}
 	e.mu.Lock()
 	for _, m := range e.managed {
+		m.mu.Lock()
+		m.cancelReleaseLocked()
+		m.mu.Unlock()
 		e.dropManaged(m) // idempotent: a racing drop may have got here first
 	}
 	e.managed = map[string]*managed{}
@@ -393,6 +413,8 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 		mode = dec.ForceMode
 	}
 	spec.Storage = e.storageFor(mode)
+	// After the rules: they match on the link's own tracker, not on ours.
+	addedTrackers := withDefaultTrackers(spec, cfg.Trackers)
 
 	t, _, err := e.cl.AddTorrentSpec(spec)
 	if err != nil {
@@ -411,6 +433,9 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 	// (BEP27) comes from a private tracker that enforces ratio/time. Auto-seed it
 	// to the configured targets without needing an explicit rule.
 	isPrivate := isPrivateInfo(t)
+	if isPrivate {
+		dropAddedTrackers(t, spec, addedTrackers)
+	}
 	if isPrivate && cfg.Seed.PrivateAuto && !dec.KeepSeed {
 		dec.KeepSeed = true
 		dec.SeedRatio = cfg.Seed.PrivateMaxRatio
@@ -433,6 +458,8 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 		}
 		mode = "disk"
 	}
+
+	addPublicTrackers(t, cfg.Trackers, isPrivate)
 
 	hash := t.InfoHash().HexString()
 	files := buildFiles(t)
@@ -492,12 +519,30 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 	}()
 
 	_ = e.store.SaveTorrent(config.TorrentRecord{
-		Hash: hash, Link: link, Name: t.Name(), AddedAt: m.addedAt.Unix(),
+		Hash: hash, Link: recordLink(e.store, hash, link), Name: t.Name(), AddedAt: m.addedAt.Unix(),
 		StorageMode: mode, SeedUntilRatio: dec.SeedRatio, SeedUntilMinutes: dec.SeedMinutes,
 		BytesUp: m.baseUp, BytesDown: m.baseDown, SeedStartedAt: rec0(m.seedStartedAt),
 	})
 
 	return &AddResult{Hash: hash, Name: t.Name(), Files: files, Playable: playable, Warnings: warnings}, nil
+}
+
+// recordLink is the link to persist for hash. A bare infohash never replaces a
+// stored magnet or .torrent URL: those carry the trackers (and private-tracker
+// passkeys) that a later wake needs, while the bare hash only works over DHT.
+func recordLink(store *config.Store, hash, link string) string {
+	if !isBareInfoHash(link) {
+		return link
+	}
+	if rec, ok := store.GetTorrent(hash); ok && rec.Link != "" {
+		return rec.Link
+	}
+	return link
+}
+
+func isBareInfoHash(link string) bool {
+	link = strings.TrimSpace(link)
+	return len(link) == 40 && !strings.HasPrefix(link, "magnet:") && !isHTTPURL(link)
 }
 
 // rec0 returns a unix timestamp or 0 for a zero time.
@@ -549,12 +594,27 @@ func (e *Engine) Ensure(ctx context.Context, hash string) (*managed, error) {
 	e.mu.Lock()
 	m, ok := e.managed[hash]
 	e.mu.Unlock()
-	if ok {
+	if ok && !m.gone() {
 		return m, nil
 	}
+	// A session being released is left to its release: the Add below waits on
+	// the per-hash lock until it is gone, then starts a fresh one.
 	rec, found := e.store.GetTorrent(hash)
 	if !found {
-		return nil, errors.New("unknown torrent")
+		// Not known yet — unless an Add of it is in progress right now.
+		waited, err := e.waitHashIdle(ctx, hash)
+		if err != nil {
+			return nil, ErrNoMeta // still resolving when the caller gave up
+		}
+		if waited {
+			e.mu.Lock()
+			m, ok = e.managed[hash]
+			e.mu.Unlock()
+			if ok {
+				return m, nil
+			}
+		}
+		return nil, ErrUnknownTorrent
 	}
 	if _, err := e.Add(ctx, rec.Link); err != nil {
 		return nil, err
@@ -771,7 +831,12 @@ func (e *Engine) Drop(hash string) error {
 // Delete removes the torrent and optionally its on-disk files (SPEC §5).
 func (e *Engine) Delete(hash string, withFiles bool) error {
 	defer e.lockHash(hash)() // see Drop
+	e.deleteLocked(hash, withFiles)
+	return nil
+}
 
+// deleteLocked is Delete for a caller that holds the per-hash lock.
+func (e *Engine) deleteLocked(hash string, withFiles bool) {
 	e.mu.Lock()
 	m, ok := e.managed[hash]
 	if ok {
@@ -790,7 +855,6 @@ func (e *Engine) Delete(hash string, withFiles bool) error {
 			_ = os.RemoveAll(path)
 		}
 	}
-	return nil
 }
 
 func (e *Engine) usedRAM() int64 { return e.ram.usedBytes() }
