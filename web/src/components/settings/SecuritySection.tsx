@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { api, setStreamToken, type Security } from "@/api";
 import { copyText } from "@/util";
 import { useI18n } from "@/i18n";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ListField, SaveBar, SettingsCard, SwitchField } from "@/components/settings/fields";
@@ -23,6 +24,7 @@ const differs = (a: Editable, b: Editable) =>
 
 export function SecuritySection({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => void }) {
   const { t } = useI18n();
+  const confirm = useConfirm();
   const [sec, setSec] = useState<Security | null>(null);
   const [draft, setDraft] = useState<Security | null>(null);
   const [error, setError] = useState(false);
@@ -78,12 +80,17 @@ export function SecuritySection({ onDirtyChange }: { onDirtyChange: (dirty: bool
       "security.saved"
     );
 
-  const rotate = () => {
-    if (sec.playerKey && !confirm(t("security.rotateConfirm"))) return;
+  const rotate = async () => {
+    if (sec.playerKey && !(await confirm({
+      title: t("security.rotateTitle"), description: t("security.rotateConfirm"), confirmLabel: t("security.rotate"),
+    }))) return;
     run(api.rotatePlayerKey, "security.keyCreated");
   };
-  const remove = () => {
-    if (!confirm(t("security.removeConfirm"))) return;
+  const remove = async () => {
+    if (!(await confirm({
+      title: t("security.removeTitle"), description: t("security.removeConfirm"),
+      confirmLabel: t("security.remove"), destructive: true,
+    }))) return;
     run(api.deletePlayerKey, "security.keyRemoved");
   };
 

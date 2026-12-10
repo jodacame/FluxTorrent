@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { api, type Settings } from "@/api";
 import { fmtSize } from "@/util";
 import { useI18n } from "@/i18n";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -239,6 +240,7 @@ function DiskUsage() {
 // on demand, after previewing how many and how much they weigh.
 function OrphanCleanup() {
   const { t } = useI18n();
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
 
   const run = async () => {
@@ -249,7 +251,13 @@ function OrphanCleanup() {
         toast.info(t("cleanup.none"));
         return;
       }
-      if (!confirm(t("cleanup.confirm", { count: items.length, size: fmtSize(totalBytes) }))) return;
+      const ok = await confirm({
+        title: t("cleanup.confirmTitle", { count: items.length }),
+        description: t("cleanup.confirm", { size: fmtSize(totalBytes) }),
+        confirmLabel: t("cleanup.delete"),
+        destructive: true,
+      });
+      if (!ok) return;
       const { removed, freedBytes } = await api.cleanOrphans();
       toast.success(t("cleanup.done", { count: removed, size: fmtSize(freedBytes) }));
     } catch (e) {

@@ -14,6 +14,7 @@ import {
 import { api, connectEvents, setStreamToken, type TorrentInfo } from "./api";
 import { copyText, shortName } from "./util";
 import { useI18n } from "./i18n";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { useHashRoute } from "@/hooks/use-hash-route";
 import { useIsDesktop } from "@/hooks/use-media-query";
 import { useDefaultLayout } from "react-resizable-panels";
@@ -46,6 +47,7 @@ export default function App({
   onLogout?: () => void;
 } = {}) {
   const { t } = useI18n();
+  const confirm = useConfirm();
   const [torrents, setTorrents] = useState<TorrentInfo[]>([]);
   // The view (and the settings section) live in the URL, so a reload keeps them.
   const [route, navigate] = useHashRoute();
@@ -119,9 +121,14 @@ export default function App({
     if (ok) toast.success(t("toast.copied"));
     else toast.error(t("toast.copyFailed"));
   };
-  const remove = (x: TorrentInfo, withFiles = false) => {
-    const msg = t(withFiles ? "confirm.deleteFiles" : "confirm.delete", { name: shortName(x.name) });
-    if (confirm(msg)) api.remove(x.hash, withFiles);
+  const remove = async (x: TorrentInfo, withFiles = false) => {
+    const ok = await confirm({
+      title: t(withFiles ? "confirm.deleteFiles" : "confirm.delete", { name: shortName(x.name) }),
+      description: withFiles ? t("confirm.deleteFilesHelp") : undefined,
+      confirmLabel: t(withFiles ? "confirm.removeFiles" : "confirm.remove"),
+      destructive: true,
+    });
+    if (ok) api.remove(x.hash, withFiles);
   };
 
   const filtered = useMemo(() => {
