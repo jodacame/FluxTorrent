@@ -33,6 +33,14 @@ func (m *managed) markDropped() bool {
 	return true
 }
 
+// gone reports whether this session was dropped or is being released, so it
+// must not take new readers.
+func (m *managed) gone() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.dropped || m.releasing
+}
+
 // dropManaged releases a managed torrent's peers and cache exactly once.
 func (e *Engine) dropManaged(m *managed) {
 	if m.markDropped() {

@@ -30,7 +30,9 @@ janitor, stats broadcast).
 When the last stream of a torrent closes, its release (drop from RAM, or retire on disk) waits
 `releaseDelaySec` (default 60 s): players reopen connections on every seek, and a reader that
 returns within the delay cancels the release and keeps the cache and peers. Explicit drops and
-deletes are not delayed.
+deletes are not delayed; the disk clean-up of a dropped session still runs when its delay ends. The
+release commits under the per-hash lock, so a reader arriving at that moment lands on a fresh
+session, never on the dropped one.
 
 ## Layers and modules
 

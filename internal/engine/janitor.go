@@ -47,8 +47,14 @@ func (e *Engine) retire(hash string, private bool) {
 		_ = e.Delete(hash, true) // immediate: private manages its own window
 		return
 	}
-	grace := time.Duration(e.store.Get().Disk.GraceMinutes) * time.Minute
 	_ = e.Drop(hash) // stop sharing/downloading, keep the files on disk
+	e.markPendingDelete(hash)
+}
+
+// markPendingDelete starts the grace window after which the janitor deletes a
+// public torrent's files (a returning viewer rescues them).
+func (e *Engine) markPendingDelete(hash string) {
+	grace := time.Duration(e.store.Get().Disk.GraceMinutes) * time.Minute
 	rec, ok := e.store.GetTorrent(hash)
 	if !ok {
 		return

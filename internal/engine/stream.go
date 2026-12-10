@@ -37,6 +37,23 @@ func (s *StreamReader) Close() error { s.closer(); return nil }
 // (SPEC §6.1, §9). client identifies the consuming player (shown in the UI).
 // It blocks until the first bytes are reachable or the no-peers timeout (504).
 func (e *Engine) OpenStream(ctx context.Context, hash string, index int, reqStart int64, client StreamClient) (*StreamReader, error) {
+	sr, err := e.openStream(ctx, hash, index, reqStart, client)
+	if errors.Is(err, errSessionGone) {
+		// The session was released between Ensure and registering the
+		// reader; Ensure now waits for that release and wakes a fresh one.
+		sr, err = e.openStream(ctx, hash, index, reqStart, client)
+	}
+	if errors.Is(err, errSessionGone) {
+		err = ErrNotFound
+	}
+	return sr, err
+}
+
+// errSessionGone: the session Ensure returned was released before a reader
+// could register on it.
+var errSessionGone = errors.New("torrent session released")
+
+func (e *Engine) openStream(ctx context.Context, hash string, index int, reqStart int64, client StreamClient) (*StreamReader, error) {
 	m, err := e.Ensure(ctx, hash)
 	if errors.Is(err, ErrNoMeta) {
 		return nil, ErrNoMeta
@@ -67,6 +84,10 @@ func (e *Engine) OpenStream(ctx context.Context, hash string, index int, reqStar
 	// compatibility). The bounded RAM ring buffer still caps total memory; extra
 	// distant read heads just cause LRU eviction churn, never a hard failure.
 	m.mu.Lock()
+	if m.dropped || m.releasing {
+		m.mu.Unlock()
+		return nil, errSessionGone
+	}
 	m.readers++
 	m.cancelReleaseLocked()
 	m.readHead = reqStart
@@ -257,16 +278,17 @@ func (e *Engine) releaseReader(m *managed) {
 		m.readers--
 	}
 	last := m.readers == 0
+	var gen uint64
 	if last {
 		m.cancelReleaseLocked()
+		gen = m.releaseGen
 		if delay > 0 {
-			gen := m.releaseGen
-			m.releaseTimer = time.AfterFunc(delay, func() { e.releaseAfterDelay(m, gen) })
+			m.releaseTimer = time.AfterFunc(delay, func() { e.release(m, gen) })
 		}
 	}
 	m.mu.Unlock()
 	if last && delay <= 0 {
-		e.releaseIdle(m)
+		e.release(m, gen)
 	}
 }
 
@@ -279,57 +301,67 @@ func (m *managed) cancelReleaseLocked() {
 	}
 }
 
-// releaseAfterDelay runs when a release delay elapses. It does nothing if a
-// reader came back, the release was cancelled, the engine is closing, or the
-// hash now belongs to a newer session of the torrent.
-func (e *Engine) releaseAfterDelay(m *managed, gen uint64) {
+// release applies drop-after-playback (RAM) or delete-after-playback (disk) to
+// a session nobody reads any more. gen identifies the release: a reader that
+// came back, or a newer release, makes it stale.
+//
+// It runs under the per-hash lock, and decides and commits (releasing) under
+// m.mu, so no Add can adopt the session meanwhile and a reader that got it
+// from Ensure just before is turned away (errSessionGone) and retries on a
+// fresh one. A session already dropped by someone else (an explicit drop, the
+// active-torrent limit) still gets its disk clean-up, unless the hash now
+// belongs to a newer session of the torrent.
+func (e *Engine) release(m *managed, gen uint64) {
 	if e.closed.Load() {
 		return
 	}
-	m.mu.Lock()
-	stale := m.readers > 0 || m.releaseGen != gen
-	if !stale {
-		m.releaseTimer = nil
-	}
-	m.mu.Unlock()
-	if stale {
+	unlock := e.lockHash(m.hash)
+	defer unlock()
+	if e.closed.Load() {
 		return
 	}
-	e.mu.Lock()
-	cur, ok := e.managed[m.hash]
-	e.mu.Unlock()
-	if ok && cur != m {
-		return
-	}
-	e.releaseIdle(m)
-}
 
-// releaseIdle applies drop-after-playback / delete-after-playback to a torrent
-// nobody is reading any more.
-func (e *Engine) releaseIdle(m *managed) {
+	e.mu.Lock()
+	cur, active := e.managed[m.hash]
+	e.mu.Unlock()
+	if active && cur != m {
+		return // a newer session owns the hash
+	}
+
+	cfg := e.store.Get()
 	m.mu.Lock()
-	keep := m.keepSeed
-	busy := m.readers > 0
-	m.mu.Unlock()
-	if busy {
+	if m.readers > 0 || m.releaseGen != gen {
+		m.mu.Unlock()
 		return
 	}
-	cfg := e.store.Get()
+	m.releaseTimer = nil
+	disk := m.mode == "disk"
 	// keepSeed / global seeding retains it — the seed enforcer disposes of it
 	// once its target is met.
-	if keep || cfg.Seed.Enabled {
+	dispose := !m.keepSeed && !cfg.Seed.Enabled &&
+		((disk && cfg.Disk.DeleteAfterPlayback) || (!disk && cfg.Seed.DropAfterPlayback))
+	if dispose {
+		m.releasing = true
+	}
+	m.mu.Unlock()
+	if !dispose {
 		return
 	}
-	if m.mode == "disk" {
-		// Disk leftover: retire so the space is freed (public keeps a grace
-		// window for a returning viewer; private is deleted immediately).
-		if cfg.Disk.DeleteAfterPlayback {
-			e.retire(m.hash, m.private)
+
+	if active {
+		e.mu.Lock()
+		delete(e.managed, m.hash)
+		e.mu.Unlock()
+		e.dropManaged(m)
+	}
+	if disk {
+		// Disk leftover: public content keeps a grace window for a returning
+		// viewer; private content is deleted at once (its tracker's ratio/time
+		// already served as the window).
+		if m.private {
+			e.deleteLocked(m.hash, true)
+		} else {
+			e.markPendingDelete(m.hash)
 		}
-		return
-	}
-	// RAM: drop-after-playback frees the in-memory buffer (SPEC §6.2).
-	if cfg.Seed.DropAfterPlayback {
-		_ = e.Drop(m.hash)
 	}
 }

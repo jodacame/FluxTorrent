@@ -129,6 +129,10 @@ type managed struct {
 	// already fired can tell it is stale.
 	releaseGen   uint64
 	releaseTimer *time.Timer
+	// releasing is set, under the per-hash lock, once a release has committed
+	// to drop this session: a reader that got it from Ensure just before must
+	// not register on it (errSessionGone) and Ensure no longer returns it.
+	releasing bool
 
 	// keepSeed accounting (persisted so ratio/time survive restarts, SPEC §8).
 	baseUp         int64     // bytes uploaded in prior sessions
@@ -326,7 +330,9 @@ func setLimiter(l *rate.Limiter, kbps int) {
 
 // Close drops all torrents and shuts the client down (SPEC §9 graceful shutdown).
 func (e *Engine) Close() {
-	e.closed.Store(true)
+	if e.closed.Swap(true) {
+		return // already closed
+	}
 	e.mu.Lock()
 	for _, m := range e.managed {
 		m.mu.Lock()
@@ -581,9 +587,11 @@ func (e *Engine) Ensure(ctx context.Context, hash string) (*managed, error) {
 	e.mu.Lock()
 	m, ok := e.managed[hash]
 	e.mu.Unlock()
-	if ok {
+	if ok && !m.gone() {
 		return m, nil
 	}
+	// A session being released is left to its release: the Add below waits on
+	// the per-hash lock until it is gone, then starts a fresh one.
 	rec, found := e.store.GetTorrent(hash)
 	if !found {
 		// Not known yet — unless an Add of it is in progress right now.
@@ -816,7 +824,12 @@ func (e *Engine) Drop(hash string) error {
 // Delete removes the torrent and optionally its on-disk files (SPEC §5).
 func (e *Engine) Delete(hash string, withFiles bool) error {
 	defer e.lockHash(hash)() // see Drop
+	e.deleteLocked(hash, withFiles)
+	return nil
+}
 
+// deleteLocked is Delete for a caller that holds the per-hash lock.
+func (e *Engine) deleteLocked(hash string, withFiles bool) {
 	e.mu.Lock()
 	m, ok := e.managed[hash]
 	if ok {
@@ -835,7 +848,6 @@ func (e *Engine) Delete(hash string, withFiles bool) error {
 			_ = os.RemoveAll(path)
 		}
 	}
-	return nil
 }
 
 func (e *Engine) usedRAM() int64 { return e.ram.usedBytes() }

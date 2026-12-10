@@ -215,3 +215,77 @@ func TestExplicitDropIsImmediateAndOldReleaseSparesANewSession(t *testing.T) {
 		t.Fatal("the new session was replaced")
 	}
 }
+
+// A reader that got the session from Ensure just as its release committed is
+// turned away and lands on a fresh session instead of a dropped torrent.
+func TestReaderRacingACommittedReleaseGetsAFreshSession(t *testing.T) {
+	s := newSeeded(t, releaseDelay(60))
+	old := s.managed(t, s.hash)
+
+	// Do what release does, holding the per-hash lock: commit, then drop.
+	unlock := s.eng.lockHash(s.hash)
+	old.mu.Lock()
+	old.releasing = true
+	old.mu.Unlock()
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		s.eng.mu.Lock()
+		delete(s.eng.managed, s.hash)
+		s.eng.mu.Unlock()
+		s.eng.dropManaged(old)
+		unlock()
+		// The fresh session has no tracker in this test: hand it the seeder.
+		for i := 0; i < 500; i++ {
+			s.eng.mu.Lock()
+			m := s.eng.managed[s.hash]
+			s.eng.mu.Unlock()
+			if m != nil && m != old {
+				m.t.AddClientPeer(s.seeder)
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	s.play(t)
+	if s.managed(t, s.hash) == old {
+		t.Fatal("the reader registered on the released session")
+	}
+}
+
+// A TorrServer client stopping in disk mode: the player closes its connection, then the
+// client sends an explicit drop. The drop is immediate and the files are still
+// scheduled for deletion once the delay elapses, as when release was instant.
+func TestExplicitDropInDiskModeStillSchedulesDeletion(t *testing.T) {
+	s := newSeeded(t, func(c *config.Settings) {
+		c.ReleaseDelaySec = 1
+		c.Cache.Mode = "disk"
+		c.Disk.DeleteAfterPlayback = true
+	})
+	s.play(t)
+	if err := s.eng.Drop(s.hash); err != nil {
+		t.Fatal(err)
+	}
+	if s.active() {
+		t.Fatal("explicit drop waited for the release delay")
+	}
+	eventually(t, 5*time.Second, "deletion scheduled after the delay", func() bool {
+		rec, ok := s.eng.store.GetTorrent(s.hash)
+		return ok && rec.PendingDeleteAt > 0
+	})
+}
+
+// A release still pending at shutdown does nothing afterwards.
+func TestCloseWithAPendingReleaseIsQuiet(t *testing.T) {
+	s := newSeeded(t, func(c *config.Settings) {
+		c.ReleaseDelaySec = 1
+		c.Cache.Mode = "disk"
+		c.Disk.DeleteAfterPlayback = true
+	})
+	s.play(t)
+	s.eng.Close()
+	time.Sleep(1500 * time.Millisecond) // past the delay
+	if rec, ok := s.eng.store.GetTorrent(s.hash); ok && rec.PendingDeleteAt > 0 {
+		t.Fatal("a release ran after Close")
+	}
+}
