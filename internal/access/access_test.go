@@ -180,3 +180,14 @@ func TestPolicyNetworkAllowed(t *testing.T) {
 		t.Error("an empty allow-list must allow everyone")
 	}
 }
+
+func TestClientIPHopWithPort(t *testing.T) {
+	ip, fwd, _ := ClientIP("172.18.0.2:1", "198.51.100.9:5678", DefaultTrustedProxies)
+	if ip.String() != "198.51.100.9" || !fwd {
+		t.Errorf("hop with a port: got %s forwarded=%v", ip, fwd)
+	}
+	ip, _, _ = ClientIP("172.18.0.2:1", "[2001:db8::9]:443", DefaultTrustedProxies)
+	if ip.String() != "2001:db8::9" {
+		t.Errorf("bracketed IPv6 hop: got %s", ip)
+	}
+}

@@ -42,6 +42,9 @@ const (
 	maxLoginFails = 5                // failed attempts before a lockout kicks in
 	loginWindow   = 15 * time.Minute // failures older than this are forgotten
 	loginLockout  = 5 * time.Minute  // lockout duration once the limit is hit
+	// maxFailRecords bounds the throttle table: failures arrive from arbitrary
+	// addresses (IPv6 rotation), so it must never grow without limit.
+	maxFailRecords = 4096
 )
 
 // newAuthState reads FT_AUTH_PASSWORD / FT_AUTH_SESSION_HOURS and generates a
@@ -163,6 +166,9 @@ func (a *authState) recordFail(ip string) {
 	now := time.Now()
 	f := a.fails[ip]
 	if f == nil || now.Sub(f.seen) > loginWindow {
+		if f == nil && len(a.fails) >= maxFailRecords {
+			a.evictLocked(now)
+		}
 		f = &failInfo{}
 		a.fails[ip] = f
 	}
@@ -171,6 +177,27 @@ func (a *authState) recordFail(ip string) {
 	if f.count >= maxLoginFails {
 		f.lockedUntil = now.Add(loginLockout)
 		f.count = 0 // reset the counter; the lockout is the penalty now
+	}
+}
+
+// evictLocked makes room in a full throttle table: it drops every expired
+// record and, if none had expired, the least recently seen one that is not
+// currently locked out. Caller holds a.mu.
+func (a *authState) evictLocked(now time.Time) {
+	var oldestIP string
+	var oldest time.Time
+	for ip, f := range a.fails {
+		locked := now.Before(f.lockedUntil)
+		if !locked && now.Sub(f.seen) > loginWindow {
+			delete(a.fails, ip)
+			continue
+		}
+		if !locked && (oldestIP == "" || f.seen.Before(oldest)) {
+			oldestIP, oldest = ip, f.seen
+		}
+	}
+	if len(a.fails) >= maxFailRecords && oldestIP != "" {
+		delete(a.fails, oldestIP)
 	}
 }
 

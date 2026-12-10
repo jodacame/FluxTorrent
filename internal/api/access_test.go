@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -163,8 +164,10 @@ func TestAccessPathKeyPrefix(t *testing.T) {
 	expectStatus(t, "wrong path key", h.do("GET", "/k/wrong/stream/abc/0", ""), http.StatusUnauthorized)
 	expectStatus(t, "path key is not admin", h.do("GET", "/k/"+testPlayerKey+"/api/torrents", ""), http.StatusUnauthorized)
 
+	// With no key configured the prefix means nothing: /k/... is routed as an
+	// ordinary path, and a player route under it is still gated by strict mode.
 	h.setSecurity(t, config.Security{Strict: true})
-	expectStatus(t, "no key configured", h.do("GET", "/k//stream/abc/0", ""), http.StatusUnauthorized)
+	expectStatus(t, "no key configured", h.do("GET", "/k/x/stream/abc/0", ""), http.StatusOK)
 }
 
 func TestAccessAllowedNetworks(t *testing.T) {
@@ -278,5 +281,117 @@ func TestRedactKeyPath(t *testing.T) {
 	}
 	if got := redactKeyPath("/stream/x"); got != "/stream/x" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// A player that sends credentials of its own must keep working on an install
+// where the route is open: no 401, no lock-out (code-auditor, blocking).
+func TestOpenRoutesIgnoreUnknownCredentials(t *testing.T) {
+	for _, password := range []string{"", "pw"} {
+		h := newAccessHarness(t, password, "")
+		for i := 0; i < maxLoginFails+2; i++ {
+			expectStatus(t, "basic on open stream", h.do("GET", "/stream/abc/0", "", basic("user", "theirs")), http.StatusOK)
+			expectStatus(t, "bearer on open stream", h.do("GET", "/stream/abc/0", "", bearer("theirs")), http.StatusOK)
+		}
+		if password != "" {
+			// The failures above were never counted, so the real password works.
+			expectStatus(t, "not locked", h.do("GET", "/api/torrents", "", basic("u", password)), http.StatusOK)
+		}
+	}
+}
+
+// Without a player key, /k/... is an ordinary path, as before.
+func TestKeyPrefixInactiveWithoutKey(t *testing.T) {
+	h := newAccessHarness(t, "", "")
+	w := h.do("GET", "/k/anything/stream/abc/0", "")
+	expectStatus(t, "default /k/ path", w, http.StatusOK)
+	if got := w.Body.String(); got != "ok /k/anything/stream/abc/0" {
+		t.Errorf("path must reach the router unchanged, got %q", got)
+	}
+}
+
+// A proxy that adds its own X-Forwarded-For line must not let the client's line
+// decide the address (code-auditor).
+func TestMultiLineForwardedFor(t *testing.T) {
+	h := newAccessHarness(t, "", "")
+	h.setSecurity(t, config.Security{AllowedNetworks: []string{"10.8.0.0/24"}})
+	r := httptest.NewRequest("GET", "/echo", nil)
+	r.RemoteAddr = "172.18.0.2:1" // trusted proxy
+	r.Header.Add("X-Forwarded-For", "10.8.0.9")    // written by the client
+	r.Header.Add("X-Forwarded-For", "203.0.113.7") // appended by the proxy
+	w := httptest.NewRecorder()
+	h.handler.ServeHTTP(w, r)
+	expectStatus(t, "spoofed first line", w, http.StatusForbidden)
+}
+
+func TestAdminActionOnPlayerRouteStillReadsCredentials(t *testing.T) {
+	h := newAccessHarness(t, "pw", "admintok")
+	expectStatus(t, "rem with admin token", h.do("POST", "/torrents", `{"action":"rem"}`, bearer("admintok")), http.StatusOK)
+	expectStatus(t, "rem with basic password", h.do("POST", "/torrents", `{"action":"rem"}`, basic("u", "pw")), http.StatusOK)
+}
+
+func TestFailTableIsBounded(t *testing.T) {
+	a := newTestAuth("pw")
+	for i := 0; i < maxFailRecords+50; i++ {
+		a.recordFail("ip-" + strconv.Itoa(i))
+	}
+	if n := len(a.fails); n > maxFailRecords {
+		t.Fatalf("throttle table grew to %d (max %d)", n, maxFailRecords)
+	}
+}
+
+// The real router: every route class answers 401 in strict mode without a key
+// and is let through with one, so classify() cannot drift from the routes.
+func TestStrictModeOnRealRoutes(t *testing.T) {
+	s := newEngineServer(t)
+	cfg := s.store.Get()
+	cfg.APIToken = "admintok"
+	if err := s.store.Put(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.PutSecurity(config.Security{Strict: true, PlayerKey: testPlayerKey}); err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler()
+	call := func(method, target, body string, opts ...reqOpt) int {
+		r := httptest.NewRequest(method, target, strings.NewReader(body))
+		r.RemoteAddr = "203.0.113.7:5000"
+		for _, o := range opts {
+			o(r)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	const hash = "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c"
+	player := []struct{ method, target, body string }{
+		{"GET", "/stream/" + hash + "/0", ""},
+		{"POST", "/torrents", `{"action":"list"}`},
+		{"POST", "/settings", `{"action":"get"}`},
+		{"GET", "/status", ""},
+		{"GET", "/ls", ""},
+		{"GET", "/stats.json", ""},
+		{"GET", "/" + hash + "/stats.json", ""},
+	}
+	for _, c := range player {
+		if got := call(c.method, c.target, c.body); got != http.StatusUnauthorized {
+			t.Errorf("%s %s without key: %d, want 401", c.method, c.target, got)
+		}
+		if got := call(c.method, c.target, c.body, bearer(testPlayerKey)); got == http.StatusUnauthorized {
+			t.Errorf("%s %s with the player key: 401", c.method, c.target)
+		}
+	}
+	for _, p := range []string{"/api/torrents", "/api/settings", "/api/security", "/api/rules", "/api/disk"} {
+		if got := call("GET", p, "", bearer(testPlayerKey)); got != http.StatusUnauthorized {
+			t.Errorf("%s with the player key: %d, want 401", p, got)
+		}
+		if got := call("GET", p, "", bearer("admintok")); got == http.StatusUnauthorized {
+			t.Errorf("%s with the admin token: 401", p)
+		}
+	}
+	for _, p := range []string{"/api/health", "/echo"} {
+		if got := call("GET", p, ""); got == http.StatusUnauthorized {
+			t.Errorf("%s must stay public, got 401", p)
+		}
 	}
 }

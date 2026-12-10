@@ -68,28 +68,39 @@ func CompileSecurity(sec Security) (SecurityPolicy, error) {
 
 // loadSecurity reads the persisted security settings inside an open bbolt
 // transaction, applies the FT_ACCESS_RESET break-glass and persists the result.
-// A corrupt or invalid record falls back to the defaults (everything off) and is
-// logged: failing to boot would lock the owner out with no way back in.
+//
+// A stored record that cannot be read or validated fails the boot instead of
+// silently falling back to "everything open": access control must fail closed.
+// FT_ACCESS_RESET=1 is the documented way out — it then replaces the bad record
+// with the defaults.
 func loadSecurity(tx *bolt.Tx) (SecurityPolicy, error) {
 	b, err := tx.CreateBucketIfNotExists(bSecurity)
 	if err != nil {
 		return SecurityPolicy{}, err
 	}
+	reset := os.Getenv("FT_ACCESS_RESET") == "1"
+
 	var sec Security
 	if raw := b.Get(kSecurity); raw != nil {
 		if err := json.Unmarshal(raw, &sec); err != nil {
-			log.Printf("security: stored settings unreadable (%v); using defaults", err)
+			if !reset {
+				return SecurityPolicy{}, fmt.Errorf("security settings are unreadable (%v): start once with FT_ACCESS_RESET=1 to reset them", err)
+			}
+			log.Printf("security: stored settings unreadable (%v); FT_ACCESS_RESET=1 replaces them with the defaults", err)
 			sec = Security{}
 		}
 	}
-	if os.Getenv("FT_ACCESS_RESET") == "1" {
+	if reset {
 		log.Printf("security: FT_ACCESS_RESET=1 — strict mode turned off and allowed networks cleared")
 		sec.Strict = false
 		sec.AllowedNetworks = nil
 	}
 	pol, err := CompileSecurity(sec)
 	if err != nil {
-		log.Printf("security: stored settings invalid (%v); using defaults", err)
+		if !reset {
+			return SecurityPolicy{}, fmt.Errorf("%w: start once with FT_ACCESS_RESET=1 to reset them", err)
+		}
+		log.Printf("security: stored settings invalid (%v); FT_ACCESS_RESET=1 replaces them with the defaults", err)
 		if pol, err = CompileSecurity(Security{}); err != nil {
 			return SecurityPolicy{}, err
 		}

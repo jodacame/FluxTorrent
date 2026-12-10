@@ -61,6 +61,8 @@ func (s *Server) putSecurity(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid security body")
 		return
 	}
+	s.secMu.Lock()
+	defer s.secMu.Unlock()
 	next := s.store.Security().Security
 	if body.Strict != nil {
 		next.Strict = *body.Strict
@@ -116,6 +118,8 @@ func (s *Server) deletePlayerKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) setPlayerKey(w http.ResponseWriter, r *http.Request, key string) {
+	s.secMu.Lock()
+	defer s.secMu.Unlock()
 	next := s.store.Security().Security
 	next.PlayerKey = key
 	saved, err := s.store.PutSecurity(next)

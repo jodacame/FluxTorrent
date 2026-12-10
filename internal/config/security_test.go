@@ -4,6 +4,8 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 func TestSecurityPersistsAndResets(t *testing.T) {
@@ -56,5 +58,35 @@ func TestPutSecurityRejectsInvalid(t *testing.T) {
 	}
 	if len(s.Security().Trusted) != 0 {
 		t.Error("a rejected update must change nothing")
+	}
+}
+
+// A damaged security record must fail closed: refuse to boot instead of
+// silently opening everything, until FT_ACCESS_RESET=1 is used.
+func TestCorruptSecurityFailsClosed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(bSecurity).Put(kSecurity, []byte("{not json"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+
+	if s, err := Open(path); err == nil {
+		_ = s.Close()
+		t.Fatal("a corrupt security record must refuse to boot")
+	}
+	t.Setenv("FT_ACCESS_RESET", "1")
+	s, err = Open(path)
+	if err != nil {
+		t.Fatalf("FT_ACCESS_RESET=1 must recover: %v", err)
+	}
+	defer s.Close()
+	if s.Security().Strict {
+		t.Error("recovered settings must be the defaults")
 	}
 }

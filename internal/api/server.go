@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jodacame/fluxtorrent/internal/config"
@@ -27,6 +28,10 @@ type Server struct {
 	hub   *hub
 	auth  *authState
 	start time.Time
+
+	// secMu serializes read-modify-write updates of the security settings
+	// (PUT /api/security and key rotation) so neither loses the other's change.
+	secMu sync.Mutex
 }
 
 // New builds the API server. ui is the embedded web/dist filesystem (may be nil).

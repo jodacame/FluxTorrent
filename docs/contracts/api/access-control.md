@@ -59,7 +59,9 @@ tags: security, auth, api
 - `DELETE /api/security/player-key` (admin) → removes the player key.
 - `PUT /api/settings` never reads or writes security settings.
 - Boot-time env: `FT_ACCESS_RESET=1` turns strict mode off and clears `allowedNetworks`
-  (break-glass after a lock-out). It is logged and persisted.
+  (break-glass after a lock-out). It is logged and persisted. A stored security record that
+  cannot be read or validated **fails the boot** (fail closed); `FT_ACCESS_RESET=1` replaces it
+  with the defaults.
 
 **Credentials** and the level they grant:
 
@@ -69,7 +71,7 @@ tags: security, auth, api
 | `Authorization: Bearer <t>` | API token / player key | admin / player |
 | `Authorization: Basic` (any user) | UI password or API token / player key | admin / player |
 | `?token=<key>` | player key only | player |
-| Path prefix `/k/<key>/...` | player key only | player (prefix is stripped before routing) |
+| Path prefix `/k/<key>/...` | player key only | player (prefix is stripped before routing; only active once a player key exists) |
 
 ## Rules and invariants
 
@@ -85,14 +87,23 @@ tags: security, auth, api
    the caller is on loopback.
 6. Query and path credentials never grant `admin`: an admin secret must not end up in URLs.
 7. `trustedNetworks` grants `player` only, never `admin`.
-8. The client IP is the TCP peer, unless the peer is a trusted proxy (see `ClientIP`: walk
-   `X-Forwarded-For` right to left, skipping trusted proxies). A client cannot spoof its IP from
-   outside the trusted proxy ranges.
+8. The client IP is the TCP peer, unless the peer is a trusted proxy (see `ClientIP`: join every
+   `X-Forwarded-For` line, walk right to left, skipping trusted proxies; `ip:port` hops accepted).
+   A client cannot spoof its IP from outside the trusted proxy ranges. Limits the owner must
+   know: with the default list any LAN/container peer is a trusted proxy, and a local reverse
+   proxy that does not send `X-Forwarded-For` makes every client look like the proxy (often
+   loopback, which the allow-list always admits). Exposed installs should set
+   `trustedProxies` to the proxy's address and make the proxy send `X-Forwarded-For`.
 9. All secret comparisons are constant-time; empty secrets never match.
-10. Failed HTTP Basic attempts count towards the per-IP login lock-out (Basic can carry the UI
-    password, so it must not become an unthrottled password oracle).
+10. Credentials are read only when they can change the outcome: a request that its route
+    allows without one is never refused (401 or 429) because of a header it carries. Failed
+    HTTP Basic attempts on a route that needs a credential count towards the per-IP login
+    lock-out (Basic can carry the UI password). The lock-out table is bounded (4096 entries).
 11. Security settings apply to the next request (no restart).
 12. The session cookie is `SameSite=Strict`, so a cross-site link cannot ride the admin session.
+13. Intentional changes for every install (not gated by strict mode): CORS preflights are answered
+    before access control (an `OPTIONS` to `/api/*` is `204`, error responses carry the CORS
+    header), the cookie is `SameSite=Strict`, and `X-Forwarded-For` from a public peer is ignored.
 
 ## Errors
 

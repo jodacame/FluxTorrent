@@ -26,53 +26,51 @@ const keyPrefix = "/k/"
 
 type accessCtxKey struct{}
 
-// requestAccess is what the middleware learned about a request.
+// requestAccess is what the middleware learned about a request. Credentials are
+// only looked at when they can change the outcome, so level is meaningful only
+// when resolved is true.
 type requestAccess struct {
-	ip    netip.Addr
-	level access.Level
+	ip       netip.Addr
+	level    access.Level
+	resolved bool
 }
 
 // withAccess applies the access-control contract to every request.
 func (s *Server) withAccess(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sec := s.store.Security()
-		ip := s.resolveIP(r, sec)
+		ra := requestAccess{ip: s.resolveIP(r, sec)}
 		pol := s.policy(sec)
 
-		if !pol.NetworkAllowed(ip) {
+		if !pol.NetworkAllowed(ra.ip) {
 			writeErr(w, http.StatusForbidden, "access from this network is not allowed")
 			return
 		}
 
-		level := access.LevelNone
-		if key, rest, ok := splitKeyPrefix(r.URL.Path); ok {
-			if !secretEqual(key, sec.PlayerKey) {
-				writeErr(w, http.StatusUnauthorized, "authentication required")
-				return
+		// The key-in-path prefix exists only once a player key does: without
+		// one, /k/... is an ordinary path, exactly as before.
+		if sec.PlayerKey != "" {
+			if key, rest, ok := splitKeyPrefix(r.URL.Path); ok {
+				if !secretEqual(key, sec.PlayerKey) {
+					writeErr(w, http.StatusUnauthorized, "authentication required")
+					return
+				}
+				ra.level, ra.resolved = access.LevelPlayer, true
+				r = withPath(r, rest)
 			}
-			level = access.LevelPlayer
-			r = withPath(r, rest)
 		}
 
 		class := classify(r)
-		if class != access.ClassPublic {
-			got, lockedFor := s.credentialLevel(r, ip, sec)
-			if lockedFor > 0 {
-				w.Header().Set("Retry-After", strconv.Itoa(int(lockedFor.Seconds())+1))
-				writeErr(w, http.StatusTooManyRequests, "too many attempts, try again later")
-				return
-			}
-			if got > level {
-				level = got
-			}
-		}
-
-		switch pol.Authorize(class, level, ip) {
-		case access.Allow:
-		case access.Forbidden:
+		decision, lockedFor := s.decide(r, &ra, sec, pol, class)
+		switch {
+		case lockedFor > 0:
+			w.Header().Set("Retry-After", strconv.Itoa(int(lockedFor.Seconds())+1))
+			writeErr(w, http.StatusTooManyRequests, "too many attempts, try again later")
+			return
+		case decision == access.Forbidden:
 			writeErr(w, http.StatusForbidden, "access from this network is not allowed")
 			return
-		default:
+		case decision != access.Allow:
 			if class == access.ClassPlayer {
 				// Lets a player or a browser prompt for the key (TorrServer clients do).
 				w.Header().Set("WWW-Authenticate", `Basic realm="FluxTorrent", charset="UTF-8"`)
@@ -81,33 +79,47 @@ func (s *Server) withAccess(next http.Handler) http.Handler {
 			return
 		}
 
-		ctx := context.WithValue(r.Context(), accessCtxKey{}, requestAccess{ip: ip, level: level})
+		ctx := context.WithValue(r.Context(), accessCtxKey{}, ra)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// decide authorizes class for the request. It first asks whether the request
+// passes without any credential and only then reads the credential it carries:
+// a route that is open must never answer 401 or 429 because of a header it
+// would have ignored (e.g. a player sending its own Basic credentials).
+func (s *Server) decide(r *http.Request, ra *requestAccess, sec config.SecurityPolicy, pol access.Policy, class access.Class) (access.Decision, time.Duration) {
+	if d := pol.Authorize(class, ra.level, ra.ip); d == access.Allow || ra.resolved {
+		return d, 0
+	}
+	level, lockedFor := s.credentialLevel(r, ra.ip, sec)
+	if lockedFor > 0 {
+		return access.Unauthorized, lockedFor
+	}
+	ra.level, ra.resolved = max(ra.level, level), true
+	return pol.Authorize(class, ra.level, ra.ip), 0
 }
 
 // requireAuth gates the admin-only actions that share a route with player
 // actions (TorrServer rem/set, settings set): no player needs them, so they
 // require an admin credential whenever authentication is configured.
 func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) bool {
-	ra := s.accessOf(r)
-	if s.policy(s.store.Security()).Authorize(access.ClassAdmin, ra.level, ra.ip) == access.Allow {
+	sec := s.store.Security()
+	ra, ok := r.Context().Value(accessCtxKey{}).(requestAccess)
+	if !ok { // handler invoked without the middleware (tests)
+		ra = requestAccess{ip: s.resolveIP(r, sec)}
+	}
+	decision, lockedFor := s.decide(r, &ra, sec, s.policy(sec), access.ClassAdmin)
+	if lockedFor > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(lockedFor.Seconds())+1))
+		writeErr(w, http.StatusTooManyRequests, "too many attempts, try again later")
+		return false
+	}
+	if decision == access.Allow {
 		return true
 	}
 	writeErr(w, http.StatusUnauthorized, "authentication required")
 	return false
-}
-
-// accessOf returns what withAccess resolved, or resolves it now for a handler
-// invoked without the middleware (tests).
-func (s *Server) accessOf(r *http.Request) requestAccess {
-	if ra, ok := r.Context().Value(accessCtxKey{}).(requestAccess); ok {
-		return ra
-	}
-	sec := s.store.Security()
-	ip := s.resolveIP(r, sec)
-	level, _ := s.credentialLevel(r, ip, sec)
-	return requestAccess{ip: ip, level: level}
 }
 
 func (s *Server) policy(sec config.SecurityPolicy) access.Policy {
@@ -120,8 +132,15 @@ func (s *Server) policy(sec config.SecurityPolicy) access.Policy {
 }
 
 func (s *Server) resolveIP(r *http.Request, sec config.SecurityPolicy) netip.Addr {
-	ip, _, _ := access.ClientIP(r.RemoteAddr, r.Header.Get("X-Forwarded-For"), sec.TrustedProxies)
+	ip, _, _ := access.ClientIP(r.RemoteAddr, forwardedFor(r), sec.TrustedProxies)
 	return ip
+}
+
+// forwardedFor joins every X-Forwarded-For header line in order: a proxy may add
+// its own line instead of extending the client's, and reading only the first
+// line would hand the walk to the client-controlled value.
+func forwardedFor(r *http.Request) string {
+	return strings.Join(r.Header.Values("X-Forwarded-For"), ",")
 }
 
 // clientIP is the real client address of r (see access.ClientIP).
@@ -132,7 +151,7 @@ func (s *Server) clientIP(r *http.Request) netip.Addr {
 // clientAddr is the address shown in logs and in the UI's stream clients: the
 // TCP peer with its port, or the forwarded client IP when a trusted proxy sent it.
 func (s *Server) clientAddr(r *http.Request) string {
-	ip, forwarded, ok := access.ClientIP(r.RemoteAddr, r.Header.Get("X-Forwarded-For"), s.store.Security().TrustedProxies)
+	ip, forwarded, ok := access.ClientIP(r.RemoteAddr, forwardedFor(r), s.store.Security().TrustedProxies)
 	if ok && forwarded {
 		return ip.String()
 	}

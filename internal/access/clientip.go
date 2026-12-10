@@ -26,13 +26,14 @@ func ClientIP(remoteAddr, xff string, trusted Networks) (ip netip.Addr, forwarde
 	}
 	hops := strings.Split(xff, ",")
 	for i := len(hops) - 1; i >= 0; i-- {
-		hop, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
-		if err != nil {
+		// Some proxies send "ip:port" or "[v6]:port"; both parse here.
+		hop, ok := parseHostPort(strings.TrimSpace(hops[i]))
+		if !ok {
 			// A malformed hop hides who is behind it: stop at the last address
 			// we could verify instead of trusting anything further left.
 			break
 		}
-		peer, forwarded = normalize(hop), true
+		peer, forwarded = hop, true
 		if !trusted.Contains(peer) {
 			return peer, true, true
 		}
