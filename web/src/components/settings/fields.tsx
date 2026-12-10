@@ -3,7 +3,7 @@
 // Every control is a purpose-built wrapper so sections only describe *what* a
 // setting is (its unit, what 0 means, whether it needs a restart).
 import { useId } from "react";
-import { Loader2, Lock, RotateCcw, Save, TriangleAlert } from "lucide-react";
+import { Loader2, Lock, RotateCcw, Save } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { EnvLock } from "@/api";
 import { useI18n } from "@/i18n";
@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 export function SectionHeader({ icon: Icon, title, description }: { icon: LucideIcon; title: string; description: string }) {
   return (
@@ -45,11 +46,14 @@ export function SettingsCard({ title, action, children }: { title: string; actio
 
 // SettingRow lays out one setting. `stacked` puts the control under the text,
 // for wide controls (lists, paths).
-export function SettingRow({ label, help, htmlFor, badge, stacked, children }: {
+export function SettingRow({ label, help, htmlFor, badge, lock, current, stacked, children }: {
   label: string;
   help?: string;
   htmlFor?: string;
   badge?: React.ReactNode;
+  // FT_* variable that overrides this setting, and the value being edited.
+  lock?: EnvLock;
+  current?: string | number;
   stacked?: boolean;
   children?: React.ReactNode;
 }) {
@@ -58,9 +62,11 @@ export function SettingRow({ label, help, htmlFor, badge, stacked, children }: {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <Label htmlFor={htmlFor} className="text-sm">{label}</Label>
+          <EnvLockIcon lock={lock} />
           {badge}
         </div>
         {help && <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{help}</p>}
+        <EnvResetNote lock={lock} current={current} className="mt-1" />
       </div>
       {children && <div className={cn("shrink-0", stacked && "w-full")}>{children}</div>}
     </div>
@@ -73,28 +79,43 @@ export function RestartBadge() {
   return <Badge variant="outline" className="font-normal text-muted-foreground">{t("settings.restartBadge")}</Badge>;
 }
 
-// EnvBadge marks a setting that an FT_* variable overrides at every boot.
-// While the field holds the variable's value it is a quiet note; once the user
-// changes it, it warns that the change only lasts until the next restart.
-export function EnvBadge({ lock, current }: { lock?: EnvLock; current: string | number }) {
+// EnvLock UI: a setting an FT_* variable overrides at every boot shows a small
+// lock next to its label (the tooltip explains), and — only once the user moves
+// away from the variable's value — one quiet line saying it will come back.
+export const isOverridden = (lock: EnvLock | undefined, current: string | number | undefined) =>
+  !!lock && lock.value !== undefined && current !== undefined && String(current) !== lock.value;
+
+export function EnvLockIcon({ lock }: { lock?: EnvLock }) {
   const { t } = useI18n();
   if (!lock) return null;
-  const overridden = lock.value !== undefined && String(current) !== lock.value;
   const help = t("settings.envLockedHelp", { env: lock.env });
-  return overridden ? (
-    <Badge variant="outline" className="border-amber-500/40 font-normal text-amber-600 dark:text-amber-400" title={help}>
-      <TriangleAlert /> {t("settings.envReverts", { env: lock.env, value: lock.value ?? "" })}
-    </Badge>
-  ) : (
-    <Badge variant="outline" className="font-normal text-muted-foreground" title={help}>
-      <Lock /> {t("settings.envLocked", { env: lock.env })}
-    </Badge>
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} aria-label={help}
+          className="inline-flex rounded-sm text-muted-foreground/60 outline-none hover:text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50">
+          <Lock className="size-3.5" />
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs">{help}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function EnvResetNote({ lock, current, className }: { lock?: EnvLock; current?: string | number; className?: string }) {
+  const { t } = useI18n();
+  if (!lock || !isOverridden(lock, current)) return null;
+  return (
+    <p className={cn("flex items-center gap-1.5 text-xs text-amber-500/80", className)}>
+      <RotateCcw className="size-3 shrink-0" />
+      {t("settings.envReverts", { value: lock.value ?? "" })}
+    </p>
   );
 }
 
 // NumberField is a number with its unit shown inside the input. `zeroLabel`
 // names what 0 means for this setting ("Unlimited", "Off"), shown next to it.
-export function NumberField({ label, help, value, unit, min = 0, step, zeroLabel, badge, onChange }: {
+export function NumberField({ label, help, value, unit, min = 0, step, zeroLabel, badge, lock, onChange }: {
   label: string;
   help?: string;
   value: number;
@@ -103,11 +124,12 @@ export function NumberField({ label, help, value, unit, min = 0, step, zeroLabel
   step?: number;
   zeroLabel?: string;
   badge?: React.ReactNode;
+  lock?: EnvLock;
   onChange: (v: number) => void;
 }) {
   const id = useId();
   return (
-    <SettingRow label={label} help={help} htmlFor={id} badge={badge}>
+    <SettingRow label={label} help={help} htmlFor={id} badge={badge} lock={lock} current={value}>
       <div className="flex items-center gap-2.5 sm:justify-end">
         {zeroLabel && value === 0 && <span className="text-xs text-muted-foreground">{zeroLabel}</span>}
         <div className="relative w-32">
@@ -135,12 +157,12 @@ export function NumberField({ label, help, value, unit, min = 0, step, zeroLabel
   );
 }
 
-export function TextField({ label, help, value, placeholder, badge, onChange }: {
-  label: string; help?: string; value: string; placeholder?: string; badge?: React.ReactNode; onChange: (v: string) => void;
+export function TextField({ label, help, value, placeholder, lock, onChange }: {
+  label: string; help?: string; value: string; placeholder?: string; lock?: EnvLock; onChange: (v: string) => void;
 }) {
   const id = useId();
   return (
-    <SettingRow label={label} help={help} htmlFor={id} badge={badge} stacked>
+    <SettingRow label={label} help={help} htmlFor={id} lock={lock} current={value} stacked>
       <Input id={id} value={value} placeholder={placeholder} spellCheck={false}
         onChange={(e) => onChange(e.target.value)} className="h-8 font-mono text-xs" />
     </SettingRow>

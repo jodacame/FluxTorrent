@@ -315,7 +315,6 @@ export const en: Dict = {
   "card.proxy": "Reverse proxy",
   "settings.loadError": "Couldn't load the settings.",
   "settings.retry": "Try again",
-  "settings.envLocked": "Set by {env}",
   "settings.envLockedHelp": "The {env} environment variable sets this at every start. You can change it here, but it goes back to the variable's value after a restart. Remove the variable from your container setup to manage it from here.",
   "confirm.cancel": "Cancel",
   "confirm.remove": "Delete",
@@ -336,5 +335,5 @@ export const en: Dict = {
   "restart.timeout": "FluxTorrent did not come back in time. Check its logs.",
   "restart.needsAuth": "Restarting from here needs a login password or an API token. Restart the container instead.",
   "restart.failed": "Couldn't restart: {msg}",
-  "settings.envReverts": "Goes back to {value} on restart ({env})",
+  "settings.envReverts": "Back to {value} after a restart",
 };
