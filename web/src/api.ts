@@ -87,6 +87,7 @@ export interface Settings {
     deleteAfterPlayback: boolean;
   };
   noPeersTimeoutSec: number;
+  releaseDelaySec: number;
   apiToken: string;
 }
 

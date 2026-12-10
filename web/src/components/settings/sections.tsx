@@ -184,6 +184,9 @@ export function PlaybackSection({ s, set }: SectionProps) {
       <SettingsCard title={t("card.sources")}>
         <NumberField label={t("settings.noPeers")} help={t("settings.noPeersHelp")} unit={t("unit.sec")} min={1}
           value={s.noPeersTimeoutSec} onChange={(noPeersTimeoutSec) => set({ ...s, noPeersTimeoutSec })} />
+        <NumberField label={t("settings.releaseDelay")} help={t("settings.releaseDelayHelp")} unit={t("unit.sec")}
+          zeroLabel={t("settings.releaseAtOnce")}
+          value={s.releaseDelaySec} onChange={(releaseDelaySec) => set({ ...s, releaseDelaySec })} />
         <NumberField label={t("settings.maxActive")} help={t("settings.maxActiveHelp")} min={1}
           value={s.limits.maxActiveTorrents} onChange={(maxActiveTorrents) => set({ ...s, limits: { maxActiveTorrents } })} />
       </SettingsCard>

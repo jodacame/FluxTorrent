@@ -343,7 +343,10 @@ Rules are evaluated **in order, first match wins** (edit them in the **Rules** s
 - **`prefer`** — bias peer selection / keep-alive priority.
 - Any rule can also set a **per-torrent connection cap** (override), handy for private trackers.
 
-Anything that matches no rule simply **streams in RAM** and is dropped after playback.
+Anything that matches no rule simply **streams in RAM** and is dropped after playback: a minute
+after the player closes its last connection (Settings → Playback → *Keep after the player stops*;
+`0` releases at once). Players reconnect on every seek or pause, so the wait keeps those instant
+instead of finding peers again. An explicit `drop` from a client still releases at once.
 
 ## Compatibility
 

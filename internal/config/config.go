@@ -80,7 +80,12 @@ type Settings struct {
 	Compressed        Compressed `json:"compressed"`
 	Disk              Disk       `json:"disk"`
 	NoPeersTimeoutSec int        `json:"noPeersTimeoutSec"`
-	APIToken          string     `json:"apiToken"`
+	// ReleaseDelaySec keeps a torrent loaded for N s after its last stream
+	// closes before drop-after-playback / delete-after-playback act on it.
+	// Players close and reopen connections on every seek; releasing at once
+	// threw the cache and peers away each time (0 = release at once).
+	ReleaseDelaySec int    `json:"releaseDelaySec"`
+	APIToken        string `json:"apiToken"`
 }
 
 // SeedTarget overrides global seed limits for a keepSeed rule.
@@ -102,6 +107,10 @@ type Rule struct {
 	Note     string      `json:"note"`
 }
 
+// maxReleaseDelaySec caps ReleaseDelaySec: an hour is far past any seek or
+// reconnect, and a longer hold only keeps idle torrents connected to peers.
+const maxReleaseDelaySec = 3600
+
 // Defaults returns the SPEC default settings.
 func Defaults() Settings {
 	return Settings{
@@ -112,6 +121,7 @@ func Defaults() Settings {
 		Compressed:        Compressed{Reject: true},
 		Disk:              Disk{MaxGB: 0, GraceMinutes: 60, DeleteAfterSeed: true, DeleteAfterPlayback: true},
 		NoPeersTimeoutSec: 60,
+		ReleaseDelaySec:   60,
 		APIToken:          "",
 	}
 }
@@ -325,6 +335,12 @@ func normalize(cfg *Settings) {
 	}
 	if cfg.NoPeersTimeoutSec < 1 {
 		cfg.NoPeersTimeoutSec = 60
+	}
+	if cfg.ReleaseDelaySec < 0 {
+		cfg.ReleaseDelaySec = 60
+	}
+	if cfg.ReleaseDelaySec > maxReleaseDelaySec {
+		cfg.ReleaseDelaySec = maxReleaseDelaySec
 	}
 	if cfg.Disk.MaxGB < 0 {
 		cfg.Disk.MaxGB = 0

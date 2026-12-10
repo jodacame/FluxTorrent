@@ -27,6 +27,11 @@ torrent2http) onto the engine, and serves bytes through one shared `serveStream`
 torrent lifecycle, storage (bounded RAM LRU or disk) and three background loops (seed enforcer,
 janitor, stats broadcast).
 
+When the last stream of a torrent closes, its release (drop from RAM, or retire on disk) waits
+`releaseDelaySec` (default 60 s): players reopen connections on every seek, and a reader that
+returns within the delay cancels the release and keeps the cache and peers. Explicit drops and
+deletes are not delayed.
+
 ## Layers and modules
 
 | Module | Responsibility |

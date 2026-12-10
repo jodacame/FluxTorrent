@@ -16,12 +16,24 @@ import (
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
+
+	"github.com/jodacame/fluxtorrent/internal/config"
 )
 
-// A stream must deliver every byte across piece boundaries, fetched from a real
-// peer. Guards the reader-context regression of the anacrolix upgrade, where a
-// response was cut at the end of the first piece.
-func TestStreamReadsAcrossPiecesFromAPeer(t *testing.T) {
+// seeded is an engine streaming from a real in-process seeder of one file.
+type seeded struct {
+	eng     *Engine
+	hash    string
+	payload []byte
+	seeder  *torrent.Client
+	link    string // .torrent URL, for re-adding after a drop
+}
+
+// newSeeded starts a seeder holding a random multi-piece file, publishes its
+// .torrent over HTTP and adds it to a test engine. tune adjusts the engine's
+// settings before the add.
+func newSeeded(t *testing.T, tune func(*config.Settings)) *seeded {
+	t.Helper()
 	const pieceLen = 32 << 10
 	payload := make([]byte, 5*pieceLen+1234)
 	if _, err := rand.Read(payload); err != nil {
@@ -41,7 +53,6 @@ func TestStreamReadsAcrossPiecesFromAPeer(t *testing.T) {
 	}
 	mi := &metainfo.MetaInfo{InfoBytes: infoBytes}
 
-	// Seeder: a second client holding the complete file.
 	sc := torrent.NewDefaultClientConfig()
 	sc.Seed, sc.NoDHT, sc.ListenPort = true, true, 0
 	sc.DefaultStorage = storage.NewFile(seedDir)
@@ -49,7 +60,7 @@ func TestStreamReadsAcrossPiecesFromAPeer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer seeder.Close()
+	t.Cleanup(func() { seeder.Close() })
 	st, err := seeder.AddTorrent(mi)
 	if err != nil {
 		t.Fatal(err)
@@ -63,30 +74,144 @@ func TestStreamReadsAcrossPiecesFromAPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(raw) }))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	eng := newTestEngine(t)
+	if tune != nil {
+		cfg := eng.store.Get()
+		tune(&cfg)
+		if err := eng.store.Put(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &seeded{eng: eng, payload: payload, seeder: seeder, link: srv.URL}
+	s.hash = s.add(t)
+	return s
+}
+
+// add (re-)adds the torrent and connects the seeder to it.
+func (s *seeded) add(t *testing.T) string {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	res, err := eng.Add(ctx, srv.URL)
+	res, err := s.eng.Add(ctx, s.link)
 	if err != nil {
 		t.Fatalf("add: %v", err)
 	}
-	eng.mu.Lock()
-	m := eng.managed[res.Hash]
-	eng.mu.Unlock()
-	m.t.AddClientPeer(seeder)
+	s.managed(t, res.Hash).t.AddClientPeer(s.seeder)
+	return res.Hash
+}
 
-	sr, err := eng.OpenStream(ctx, res.Hash, 0, 0, StreamClient{Addr: "test"})
+func (s *seeded) managed(t *testing.T, hash string) *managed {
+	t.Helper()
+	s.eng.mu.Lock()
+	defer s.eng.mu.Unlock()
+	m := s.eng.managed[hash]
+	if m == nil {
+		t.Fatalf("torrent %s is not active", hash)
+	}
+	return m
+}
+
+func (s *seeded) active() bool {
+	_, ok := s.eng.Get(s.hash)
+	return ok
+}
+
+// play opens a stream, reads it whole and closes it, as a player does.
+func (s *seeded) play(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	sr, err := s.eng.OpenStream(ctx, s.hash, 0, 0, StreamClient{Addr: "test"})
 	if err != nil {
 		t.Fatalf("open stream: %v", err)
 	}
-	defer sr.Close()
 	got, err := io.ReadAll(sr)
+	_ = sr.Close()
 	if err != nil {
-		t.Fatalf("read: %v (got %d of %d bytes)", err, len(got), len(payload))
+		t.Fatalf("read: %v (got %d of %d bytes)", err, len(got), len(s.payload))
 	}
-	if !bytes.Equal(got, payload) {
-		t.Fatalf("got %d bytes, want %d identical bytes", len(got), len(payload))
+	if !bytes.Equal(got, s.payload) {
+		t.Fatalf("got %d bytes, want %d identical bytes", len(got), len(s.payload))
+	}
+}
+
+// eventually polls cond until it holds or the deadline passes.
+func eventually(t *testing.T, within time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out after %s waiting for: %s", within, what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func releaseDelay(sec int) func(*config.Settings) {
+	return func(c *config.Settings) { c.ReleaseDelaySec = sec }
+}
+
+// A stream must deliver every byte across piece boundaries, fetched from a real
+// peer. Guards the reader-context regression of the anacrolix upgrade, where a
+// response was cut at the end of the first piece.
+func TestStreamReadsAcrossPiecesFromAPeer(t *testing.T) {
+	s := newSeeded(t, nil)
+	s.play(t)
+}
+
+func TestReleaseWaitsForTheDelay(t *testing.T) {
+	s := newSeeded(t, releaseDelay(1))
+	s.play(t)
+	if !s.active() {
+		t.Fatal("released as soon as the stream closed; want it kept for the delay")
+	}
+	eventually(t, 5*time.Second, "release after the delay", func() bool { return !s.active() })
+}
+
+func TestReturningReaderCancelsTheRelease(t *testing.T) {
+	s := newSeeded(t, releaseDelay(1))
+	m := s.managed(t, s.hash)
+	s.play(t)
+	s.play(t) // a seek: new connection inside the delay, same session
+	if got := s.managed(t, s.hash); got != m {
+		t.Fatal("the returning reader got a new session; want the cached one")
+	}
+	time.Sleep(700 * time.Millisecond) // past the first close's delay, not the second's
+	if !s.active() {
+		t.Fatal("the first close's release fired although a reader came back")
+	}
+	eventually(t, 5*time.Second, "release after the last close", func() bool { return !s.active() })
+}
+
+func TestZeroDelayReleasesAtOnce(t *testing.T) {
+	s := newSeeded(t, releaseDelay(0))
+	s.play(t)
+	if s.active() {
+		t.Fatal("still active with a zero delay; want the old release-at-once")
+	}
+}
+
+// An explicit drop (TorrServer "drop", what a client sends when the viewer
+// stops) must not wait for the delay, and the old pending release must not
+// touch a later session of the same torrent.
+func TestExplicitDropIsImmediateAndOldReleaseSparesANewSession(t *testing.T) {
+	s := newSeeded(t, releaseDelay(1))
+	s.play(t)
+	if err := s.eng.Drop(s.hash); err != nil {
+		t.Fatal(err)
+	}
+	if s.active() {
+		t.Fatal("explicit drop waited for the release delay")
+	}
+	s.add(t)
+	fresh := s.managed(t, s.hash)
+	time.Sleep(1500 * time.Millisecond) // the first session's timer has fired
+	if got, ok := s.eng.Get(s.hash); !ok || got == nil {
+		t.Fatal("the old session's pending release dropped the new session")
+	}
+	if s.managed(t, s.hash) != fresh {
+		t.Fatal("the new session was replaced")
 	}
 }

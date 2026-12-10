@@ -124,6 +124,12 @@ type managed struct {
 	// anacrolix punishes with an "already closed" panic (lifecycle.go).
 	dropped bool
 
+	// Pending release after the last stream closed (Settings.ReleaseDelaySec).
+	// releaseGen bumps whenever a pending release is cancelled, so a timer that
+	// already fired can tell it is stale.
+	releaseGen   uint64
+	releaseTimer *time.Timer
+
 	// keepSeed accounting (persisted so ratio/time survive restarts, SPEC §8).
 	baseUp         int64     // bytes uploaded in prior sessions
 	baseDown       int64     // bytes downloaded in prior sessions
@@ -194,6 +200,10 @@ type Engine struct {
 	cl    *torrent.Client
 	store *config.Store
 	ram   *ramStore
+
+	// closed is set first thing in Close so a pending release timer that fires
+	// during shutdown does nothing.
+	closed atomic.Bool
 
 	// disk storage is created lazily so a pure-RAM setup never touches the disk
 	// path (no piece-completion db in /downloads). Created on first disk torrent.
@@ -316,8 +326,12 @@ func setLimiter(l *rate.Limiter, kbps int) {
 
 // Close drops all torrents and shuts the client down (SPEC §9 graceful shutdown).
 func (e *Engine) Close() {
+	e.closed.Store(true)
 	e.mu.Lock()
 	for _, m := range e.managed {
+		m.mu.Lock()
+		m.cancelReleaseLocked()
+		m.mu.Unlock()
 		e.dropManaged(m) // idempotent: a racing drop may have got here first
 	}
 	e.managed = map[string]*managed{}

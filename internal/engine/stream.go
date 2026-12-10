@@ -67,6 +67,7 @@ func (e *Engine) OpenStream(ctx context.Context, hash string, index int, reqStar
 	// distant read heads just cause LRU eviction churn, never a hard failure.
 	m.mu.Lock()
 	m.readers++
+	m.cancelReleaseLocked()
 	m.readHead = reqStart
 	m.played = time.Now()
 	m.mu.Unlock()
@@ -195,16 +196,73 @@ func (e *Engine) closeReader(m *managed, r torrent.Reader) {
 
 // releaseReader undoes one reader registration: shared by torrent readers and
 // the direct-from-disk path so drop-after-playback/keepSeed logic sees both.
+//
+// When the last reader leaves, the release waits Settings.ReleaseDelaySec:
+// players close and reopen connections on every seek or reconnect, and
+// releasing at once threw away the cache and the peers each time. A reader that
+// comes back within the delay cancels it (cancelReleaseLocked).
 func (e *Engine) releaseReader(m *managed) {
+	delay := time.Duration(e.store.Get().ReleaseDelaySec) * time.Second
 	m.mu.Lock()
 	if m.readers > 0 {
 		m.readers--
 	}
 	last := m.readers == 0
-	keep := m.keepSeed
+	if last {
+		m.cancelReleaseLocked()
+		if delay > 0 {
+			gen := m.releaseGen
+			m.releaseTimer = time.AfterFunc(delay, func() { e.releaseAfterDelay(m, gen) })
+		}
+	}
 	m.mu.Unlock()
+	if last && delay <= 0 {
+		e.releaseIdle(m)
+	}
+}
 
-	if !last {
+// cancelReleaseLocked cancels a pending release. Caller holds m.mu.
+func (m *managed) cancelReleaseLocked() {
+	m.releaseGen++
+	if m.releaseTimer != nil {
+		m.releaseTimer.Stop()
+		m.releaseTimer = nil
+	}
+}
+
+// releaseAfterDelay runs when a release delay elapses. It does nothing if a
+// reader came back, the release was cancelled, the engine is closing, or the
+// hash now belongs to a newer session of the torrent.
+func (e *Engine) releaseAfterDelay(m *managed, gen uint64) {
+	if e.closed.Load() {
+		return
+	}
+	m.mu.Lock()
+	stale := m.readers > 0 || m.releaseGen != gen
+	if !stale {
+		m.releaseTimer = nil
+	}
+	m.mu.Unlock()
+	if stale {
+		return
+	}
+	e.mu.Lock()
+	cur, ok := e.managed[m.hash]
+	e.mu.Unlock()
+	if ok && cur != m {
+		return
+	}
+	e.releaseIdle(m)
+}
+
+// releaseIdle applies drop-after-playback / delete-after-playback to a torrent
+// nobody is reading any more.
+func (e *Engine) releaseIdle(m *managed) {
+	m.mu.Lock()
+	keep := m.keepSeed
+	busy := m.readers > 0
+	m.mu.Unlock()
+	if busy {
 		return
 	}
 	cfg := e.store.Get()

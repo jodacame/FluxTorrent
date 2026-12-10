@@ -49,6 +49,7 @@ func (e *Engine) OpenDiskFile(ctx context.Context, hash string, index int, clien
 		}
 		m.mu.Lock()
 		m.readers++
+		m.cancelReleaseLocked()
 		m.played = time.Now()
 		m.mu.Unlock()
 		client.FileIndex = index
