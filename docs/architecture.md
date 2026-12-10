@@ -50,7 +50,7 @@ Dependencies point inward: `api` → `engine` → `config`; `engine` never impor
 
 ## Constraints
 
-- No Go/Node on the host: build and test in containers (see `CLAUDE.md`).
+- Builds and tests can run in containers (`golang` and `node` images); see README → Building from source.
 - `go:embed all:web/dist` needs `web/dist` to exist before any Go command.
 - The UI keeps its location in the URL hash (`#/settings/network`), never in the path: top-level
   paths such as `/settings`, `/torrents` and `/{hash}/{idx}` belong to the compat layers.

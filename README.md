@@ -142,7 +142,6 @@ docker run -d --name fluxtorrent \
   -p 42069:42069 \
   -v "$PWD/config:/config" \
   -v "$PWD/downloads:/downloads" \
-  -e FT_CACHE_MODE=ram \
   --restart unless-stopped \
   ghcr.io/jodacame/fluxtorrent:latest
 ```
@@ -164,7 +163,8 @@ services:
       - ./config:/config         # ← settings, rules, seed/ratio state (bbolt db)
       - ./downloads:/downloads   # ← downloaded files (disk-cache mode only)
     environment:
-      - FT_CACHE_MODE=ram        # ram = stream only · disk = save to disk
+      # FT_* variables win over the Settings screen at every start: set only what
+      # you want pinned. Cache mode (RAM or disk) is chosen in Settings → Storage.
       - FT_CACHE_SIZE_MB=1024
       - FT_AUTH_PASSWORD=        # set to require a UI login (empty = open)
       - FT_API_TOKEN=            # optional bearer token for machine clients
@@ -218,7 +218,7 @@ port in Docker, change the port mapping (`42069:42069`) to match.
 | `FT_API_TOKEN` | _(empty)_ | Optional `Authorization: Bearer <token>` for `/api/*` (machine clients) |
 | `FT_AUTH_PASSWORD` | _(empty)_ | Set to require a **password login** on the UI + `/api/*`. Empty = no login |
 | `FT_AUTH_SESSION_HOURS` | `168` | How long a UI login stays valid (session cookie lifetime) |
-| `FT_ACCESS_RESET` | _(empty)_ | `1` = at boot, turn **strict mode off** and clear **allowed networks** (use it if you locked yourself out) |
+| `FT_ACCESS_RESET` | _(empty)_ | `1` = at boot, turn **strict mode off** and clear **allowed networks** (use it if you locked yourself out, then remove it: it applies at every start while set) |
 | `FT_CONFIG_DIR` | `/config` | Where the bbolt DB lives |
 
 From the UI you can also tune: download/upload speed limits, max active torrents, no-peers
@@ -301,9 +301,11 @@ How a player sends the key — pick what your client supports:
 
 Behind a reverse proxy, FluxTorrent reads the real client address from `X-Forwarded-For`
 **only** when the request comes from a trusted proxy (default: local and private
-networks; set **Trusted proxies** to your proxy's address to tighten it). A client
-reaching the port directly can't fake its address. Locked yourself out? Restart with
-`FT_ACCESS_RESET=1`.
+networks). A client on a public address can't fake its own, but with the default list
+any machine on your LAN or Docker network can: when you expose FluxTorrent, set
+**Trusted proxies** to your proxy's address and make the proxy send `X-Forwarded-For`.
+Locked yourself out? Start once with `FT_ACCESS_RESET=1`, then remove the variable (it
+applies at every start while it is set).
 
 ### Disk cleanup (disk mode)
 
@@ -374,6 +376,8 @@ GET    /api/settings/env    → settings fixed by FT_* variables { locked:[{fiel
 GET    /api/restart         → { available, pending:[fields waiting for a restart] }
 POST   /api/restart         → 202, restarts in place (needs a password or API token; 403 otherwise)
 GET/PUT /api/rules
+GET/PUT /api/security       → strict mode, trusted/allowed networks, trusted proxies
+POST   /api/security/player-key   → new player key · DELETE removes it
 WS     /api/events          → live { type:"stats", torrents:[…] }
 GET    /api/health
 ```

@@ -34,8 +34,12 @@ public address:
   need the player key (Bearer, HTTP Basic, `?token=` or the `/k/<key>/` prefix) or a
   trusted network, and an optional allow-list refuses every other address.
 - **Client addresses behind a proxy.** `X-Forwarded-For` is honoured only from trusted
-  proxies (default: loopback and private ranges), so a client reaching the port
-  directly cannot fake its address to dodge the login lock-out or the network rules.
+  proxies (default: loopback and private ranges), so a client on a **public** address
+  cannot fake its address to dodge the login lock-out or the network rules. With the
+  default list, any machine on your LAN or Docker network is trusted and *can* send a
+  fake address, and a local proxy that does not send `X-Forwarded-For` makes every
+  client look like the proxy. When you expose FluxTorrent, set **Trusted proxies** to
+  your proxy's address and make the proxy send `X-Forwarded-For`.
 - **The player key is stored in the bbolt DB** under `/config` in plaintext, like the
   API token. It only grants playback and adding torrents.
 - **CORS is permissive (`*`)** and the server **binds `0.0.0.0`** by default so it's

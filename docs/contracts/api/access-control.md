@@ -9,7 +9,7 @@ owner: jodacame
 updated: 2026-12-10
 area: access-control
 paths: internal/access/**, internal/api/auth.go, internal/api/access.go, internal/api/security.go, internal/config/security.go
-version: 1.0
+version: 1.1
 consumers: web UI, TorrServer clients, Stremio-compatible clients, torrent2http clients, scripts using the REST API
 enforced_by: internal/access/*_test.go, internal/api/access_test.go, internal/api/auth_test.go
 tags: security, auth, api
@@ -58,6 +58,12 @@ tags: security, auth, api
   hex) and returns the new state. The previous key stops working at once.
 - `DELETE /api/security/player-key` (admin) → removes the player key.
 - `PUT /api/settings` never reads or writes security settings.
+- `GET /api/settings/env` (admin) → `{locked: [{field, env, value?}]}`: settings an `FT_*`
+  variable overrides at every boot (`value` is never sent for `FT_API_TOKEN`).
+- `GET /api/restart` (admin) → `{available, pending}`; `POST /api/restart` (admin) → `202`,
+  then the process restarts in place. Refused with `403` when no admin credential is
+  configured (password or API token): on an open install any web page could otherwise
+  trigger it with a simple cross-site POST.
 - Boot-time env: `FT_ACCESS_RESET=1` turns strict mode off and clears `allowedNetworks`
   (break-glass after a lock-out). It is logged and persisted. A stored security record that
   cannot be read or validated **fails the boot** (fail closed); `FT_ACCESS_RESET=1` replaces it
@@ -111,6 +117,8 @@ tags: security, auth, api
 |---|---|
 | `401` `authentication required` | missing or wrong credential for the route class |
 | `403` `access from this network is not allowed` | client IP outside `allowedNetworks` |
+| `403` | `POST /api/restart` on an install with no admin credential configured |
+| `501` | `POST /api/restart` where the process cannot restart itself |
 | `429` | too many failed login / Basic attempts from this IP (`Retry-After` set) |
 | `400` | invalid network entry or too many entries (message names the entry) |
 | `409` | strict mode without an admin credential; allow-list that excludes the caller; clearing the API token while strict mode needs it |
