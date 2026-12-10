@@ -92,7 +92,7 @@ It's all configurable (or off) in **Settings → Private trackers**.
 - 🔌 **Drop-in compatible** — speaks **TorrServer**, **Stremio** and **torrent2http** APIs, so existing clients just re-point. ([details](docs/COMPATIBILITY.md))
 - 🖥️ **Web UI** — sortable torrent table, resizable panels, detail tabs, live WebSocket stats, **dark theme**, **multi-language (es/en, extensible)**.
 - 👁️ **Full visibility** — mode (streaming vs sharing), rule target, source (seeders) and **which client is playing** (player + IP), at a glance.
-- 🚦 **Speed & network control** — global download/upload caps, connection limit, DHT/IPv6/µTP, header encryption, idle disconnect timeout.
+- 🚦 **Speed & network control** — global download/upload caps, connection limit, DHT/IPv6/µTP, header encryption, idle disconnect timeout, optional public trackers for public torrents (never kept on private ones).
 - 🪶 **Single binary, single container** — UI embedded via `go:embed`, ~25 MB image, ultra-light at idle, graceful shutdown.
 
 |  |  |
@@ -224,6 +224,9 @@ port in Docker, change the port mapping (`42069:42069`) to match.
 From the UI you can also tune: download/upload speed limits, max active torrents, no-peers
 timeout, seeding defaults, the disk folder, and an **Advanced** section — DHT, connection
 limit, **force header encryption**, IPv6, µTP, and an idle **disconnect timeout**.
+**Auto-add trackers to public torrents** (off by default) adds an editable list of public
+trackers so a torrent sent as a bare hash (Moisa and other TorrServer apps) finds peers in
+seconds instead of waiting on DHT; a torrent that turns out private never keeps them.
 
 ### Memory budget (RAM mode)
 

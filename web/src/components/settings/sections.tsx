@@ -23,6 +23,7 @@ import {
   ChoiceCards,
   EnvLockIcon,
   EnvResetNote,
+  ListField,
   NumberField,
   RestartBadge,
   SettingRow,
@@ -138,6 +139,16 @@ export function NetworkSection({ s, set, locks }: SectionProps) {
           value={s.net.utp} onChange={(utp) => net({ utp })} />
         <SwitchField label={t("settings.ipv6")} help={t("settings.ipv6Help")} badge={restart}
           value={s.net.ipv6} onChange={(ipv6) => net({ ipv6 })} />
+      </SettingsCard>
+
+      <SettingsCard title={t("card.trackers")}>
+        <SwitchField label={t("settings.trackersAutoAdd")} help={t("settings.trackersAutoAddHelp")}
+          value={s.trackers.autoAdd} onChange={(autoAdd) => set({ ...s, trackers: { ...s.trackers, autoAdd } })} />
+        {s.trackers.autoAdd && (
+          <ListField label={t("settings.trackerList")} help={t("settings.trackerListHelp")}
+            placeholder="udp://tracker.example.org:1337/announce"
+            value={s.trackers.list} onChange={(list) => set({ ...s, trackers: { ...s.trackers, list } })} />
+        )}
       </SettingsCard>
 
       <SettingsCard title={t("card.restart")}>

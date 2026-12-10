@@ -52,6 +52,9 @@ Dependencies point inward: `api` → `engine` → `config`; `engine` never impor
 
 - One streaming path (`serveStream`) for every client so behaviour is identical everywhere.
 - Idempotent add; a saved stream URL always wakes its torrent from the persisted record.
+- Public trackers are only ever auto-added (opt-in) to torrents confirmed or presumed public: a
+  link with no tracker gets them up front and loses them once its metadata says private; a link
+  with its own trackers gets them only after the metadata says public.
 - Access control is opt-in and additive: a default install keeps the open, player-friendly
   behaviour; an exposed install turns on strict mode.
 

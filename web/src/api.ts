@@ -78,6 +78,7 @@ export interface Settings {
     utp: boolean;
     disconnectTimeoutSec: number;
   };
+  trackers: { autoAdd: boolean; list: string[] };
   limits: { maxActiveTorrents: number };
   compressed: { reject: boolean };
   disk: {

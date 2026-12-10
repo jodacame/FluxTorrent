@@ -3,8 +3,10 @@ package config
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 
 	bolt "go.etcd.io/bbolt"
@@ -52,6 +54,18 @@ type Net struct {
 	DisconnectTimeoutSec int  `json:"disconnectTimeoutSec"` // drop an idle, non-seeding torrent after N s (0 = off)
 }
 
+// Trackers settings: public trackers that help a public torrent find peers.
+// A bare infohash (Moisa and other TorrServer clients send one) otherwise
+// depends on DHT alone, which often never answers. Off by default.
+type Trackers struct {
+	// AutoAdd adds List to public torrents: up front to a link with no tracker
+	// of its own (removed again if the torrent turns out private), and to any
+	// other link once its metadata says it is public.
+	AutoAdd bool `json:"autoAdd"`
+	// List is the trackers to add. Empty = none.
+	List []string `json:"list"`
+}
+
 // Limits settings (SPEC §6.3).
 type Limits struct {
 	MaxActiveTorrents int `json:"maxActiveTorrents"`
@@ -76,6 +90,7 @@ type Settings struct {
 	Cache             Cache      `json:"cache"`
 	Seed              Seed       `json:"seed"`
 	Net               Net        `json:"net"`
+	Trackers          Trackers   `json:"trackers"`
 	Limits            Limits     `json:"limits"`
 	Compressed        Compressed `json:"compressed"`
 	Disk              Disk       `json:"disk"`
@@ -111,12 +126,32 @@ type Rule struct {
 // reconnect, and a longer hold only keeps idle torrents connected to peers.
 const maxReleaseDelaySec = 3600
 
+// DefaultTrackers are well-known, long-lived open trackers.
+var DefaultTrackers = []string{
+	"udp://tracker.opentrackr.org:1337/announce",
+	"udp://open.demonii.com:1337/announce",
+	"udp://open.stealth.si:80/announce",
+	"udp://tracker.torrent.eu.org:451/announce",
+	"udp://exodus.desync.com:6969/announce",
+	"udp://explodie.org:6969/announce",
+	"udp://open.tracker.cl:1337/announce",
+	"udp://tracker.dler.org:6969/announce",
+}
+
+// Bounds of Trackers.List: generous for any real list, small enough that a bad
+// PUT cannot bloat the settings document or every torrent's announce list.
+const (
+	maxTrackers      = 50
+	maxTrackerURLLen = 512
+)
+
 // Defaults returns the SPEC default settings.
 func Defaults() Settings {
 	return Settings{
 		Cache:             Cache{Mode: "ram", SizeMB: 1024, Path: "/downloads", ReadaheadMB: 64},
 		Seed:              Seed{Enabled: false, DropAfterPlayback: true, MaxRatio: 0, MaxMinutes: 0, PrivateAuto: true, PrivateMaxRatio: 1.0, PrivateMaxMinutes: 4320},
 		Net:               Net{ListenHost: "0.0.0.0", ListenPort: 7001, BTPort: 42069, DHT: true, MaxConns: 200, DownKbps: 0, UpKbps: 0, EncryptHeaders: false, IPv6: true, UTP: true, DisconnectTimeoutSec: 0},
+		Trackers:          Trackers{List: append([]string(nil), DefaultTrackers...)},
 		Limits:            Limits{MaxActiveTorrents: 8},
 		Compressed:        Compressed{Reject: true},
 		Disk:              Disk{MaxGB: 0, GraceMinutes: 60, DeleteAfterSeed: true, DeleteAfterPlayback: true},
@@ -342,12 +377,49 @@ func normalize(cfg *Settings) {
 	if cfg.ReleaseDelaySec > maxReleaseDelaySec {
 		cfg.ReleaseDelaySec = maxReleaseDelaySec
 	}
+	cfg.Trackers.List = normalizeTrackers(cfg.Trackers.List)
 	if cfg.Disk.MaxGB < 0 {
 		cfg.Disk.MaxGB = 0
 	}
 	if cfg.Disk.GraceMinutes < 0 {
 		cfg.Disk.GraceMinutes = 0
 	}
+}
+
+// normalizeTrackers keeps the valid, distinct tracker URLs (udp, http, https,
+// with a host), trimmed, up to maxTrackers. A missing list (settings saved
+// before it existed, or a client sending null) gets DefaultTrackers; an empty
+// one stays empty, because that is how a user turns the list off.
+func normalizeTrackers(in []string) []string {
+	if in == nil {
+		return append([]string(nil), DefaultTrackers...)
+	}
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, raw := range in {
+		u := strings.TrimSpace(raw)
+		if u == "" || len(u) > maxTrackerURLLen || seen[u] || !validTrackerURL(u) {
+			continue
+		}
+		seen[u] = true
+		out = append(out, u)
+		if len(out) == maxTrackers {
+			break
+		}
+	}
+	return out
+}
+
+func validTrackerURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Hostname() == "" {
+		return false
+	}
+	switch u.Scheme {
+	case "udp", "http", "https":
+		return true
+	}
+	return false
 }
 
 // envOverride is one FT_* variable of the boot-time overlay: the settings

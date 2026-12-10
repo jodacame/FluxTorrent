@@ -43,7 +43,7 @@ docker run -d -p 8090:8090 -e FT_LISTEN_PORT=8090 \
 |---|---|---|
 | `GET /echo` | Server probe / version | Clients use it to detect availability |
 | `POST /torrents` | Control | actions: `list`, `add`, `get`, `rem`, `drop`, `set` |
-| `GET /stream/{name}?link=&index=&play` | Stream a file | `link` = infohash **or** magnet; `index` is **1-based**. A bare infohash is woken from its saved record, or added by hash if FluxTorrent has never seen it |
+| `GET /stream/{name}?link=&index=&play` | Stream a file | `link` = infohash **or** magnet; `index` is **1-based**. A bare infohash is woken from its saved record, or added by hash if FluxTorrent has never seen it (turn on **Settings → Network → Auto-add trackers to public torrents** so such a hash finds peers fast instead of waiting on DHT) |
 | `GET /stream?link=&index=&play` | Stream (nameless) | same semantics |
 | `GET /play/{hash}/{index}` | Stream shortcut | 1-based index; same infohash handling as `/stream` |
 | `GET /stream/...?m3u` | M3U playlist | playable files only |

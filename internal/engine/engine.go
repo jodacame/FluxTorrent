@@ -413,6 +413,8 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 		mode = dec.ForceMode
 	}
 	spec.Storage = e.storageFor(mode)
+	// After the rules: they match on the link's own tracker, not on ours.
+	addedTrackers := withDefaultTrackers(spec, cfg.Trackers)
 
 	t, _, err := e.cl.AddTorrentSpec(spec)
 	if err != nil {
@@ -431,6 +433,9 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 	// (BEP27) comes from a private tracker that enforces ratio/time. Auto-seed it
 	// to the configured targets without needing an explicit rule.
 	isPrivate := isPrivateInfo(t)
+	if isPrivate {
+		dropAddedTrackers(t, spec, addedTrackers)
+	}
 	if isPrivate && cfg.Seed.PrivateAuto && !dec.KeepSeed {
 		dec.KeepSeed = true
 		dec.SeedRatio = cfg.Seed.PrivateMaxRatio
@@ -453,6 +458,8 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 		}
 		mode = "disk"
 	}
+
+	addPublicTrackers(t, cfg.Trackers, isPrivate)
 
 	hash := t.InfoHash().HexString()
 	files := buildFiles(t)
