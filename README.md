@@ -190,8 +190,9 @@ persist there, which is what enables seeding and resume. Your `keepSeed` ratio/t
 lives in `/config`, so private-tracker seeding continues across restarts.
 
 > **Migrating from another server?** Run FluxTorrent on the same port your client used
-> (`-e FT_LISTEN_PORT=8090 -p 8090:8090`) and existing TorrServer/Stremio clients keep working
-> unchanged — saved stream URLs resolve as-is. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+> (`-e FT_LISTEN_PORT=8090 -p 8090:8090`) and existing TorrServer/Stremio clients keep adding and
+> playing unchanged — saved stream URLs resolve as-is. The apps we tested, and the extras some of
+> them use that FluxTorrent does not serve, are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md#tested-apps).
 
 ## Configuration
 

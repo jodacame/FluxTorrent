@@ -6,7 +6,7 @@ a self-contained, documented module:
 
 | Server | Module | Transparency |
 |---|---|---|
-| **TorrServer** (MatriX) | [`torrserver.go`](../internal/api/torrserver.go) | Full drop-in |
+| **TorrServer** (MatriX) | [`torrserver.go`](../internal/api/torrserver.go) | Drop-in for adding and playback (see [Tested apps](#tested-apps) for the extras not served) |
 | **Stremio** (streaming server) | [`stremio.go`](../internal/api/stremio.go) | Drop-in for playback (no transcoding or subtitle helpers) |
 | **torrent2http** (Kodi/Quasar) | [`torrent2http.go`](../internal/api/torrent2http.go) | Best-effort (single-torrent API) |
 
@@ -63,14 +63,21 @@ docker run -d -p 8090:8090 -e FT_LISTEN_PORT=8090 \
 - **Range / seeking** — every stream route is HTTP Range-capable (`206`), so
   seeking in mpv/VLC/Infuse/web players behaves exactly as before.
 
-## Clients known to work unchanged
+## Tested apps
 
-Anything that targets the TorrServer (MatriX) HTTP API, including:
+Only apps checked against a real FluxTorrent build are listed. "Replayed" means the app's own
+requests, taken from its source code, were sent to FluxTorrent one by one; "Live" means the app
+itself ran against FluxTorrent.
 
-- **LumoraTV** (the companion app)
-- **TorrServe** / **TorrServe-ktor** (Android)
-- **Lampa** and TorrServer-based add-ons
-- Custom scripts using `/echo`, `/torrents`, `/stream`
+| App | Talks to FluxTorrent as | How it was tested | Result |
+|---|---|---|---|
+| **Stremio** (web app) | Stremio streaming server | Live: official web app built from source, Docker | Works: server shows Online, playback and seeking. No transcoding or subtitle helpers (see [Stremio](#stremio-streaming-server)). |
+| **Moisa** add-on (for Stremio, Nuvio) | TorrServer | Live: Moisa 1.2.0 in Docker with real Torrentio results | Works: direct stream URLs, also with strict mode and a player key (`/k/<key>/`). Turn on **Auto-add trackers to public torrents**: Moisa sends a bare hash. |
+| **Nuvio** | — (through an add-on) | Source review | Nuvio plays torrents with its own built-in engine and has no streaming-server setting. Use it with an add-on that returns FluxTorrent URLs, such as Moisa (above). |
+| **LumoraTV** (the companion app, Apple TV) | TorrServer | Replayed: its requests, in RAM mode and in disk mode with a password | Works: add, stats, wake, play, seek, drop. |
+| **Lampa** | TorrServer | Replayed: every TorrServer request in its source, with login and password | Works: connect, add, file list, play, preload, drop, remove. Not served: watched marks (`/viewed`), the playback info panel (`/ffp`, `/cache`), and the title, poster and movie data Lampa saves with a torrent (its "My torrents" list shows file names only). |
+| **TorrServe** (Android) | TorrServer | Replayed: same requests as Lampa, plus its source review | Works: add, list, play in an external player. Not served: playlists (`/playlist/…m3u`, used by "play all", "play from last" and its Kodi player), watched marks (`/viewed`), the media info (`/ffp`), torrent search (`/search`, `/torznab`), remote shutdown. |
+| **Custom scripts** | TorrServer | Replayed: `/echo`, `/torrents` add/get/drop, `/stream` with Range | Works. |
 
 ## Stremio (streaming server)
 
