@@ -3,8 +3,9 @@
 // Every control is a purpose-built wrapper so sections only describe *what* a
 // setting is (its unit, what 0 means, whether it needs a restart).
 import { useId } from "react";
-import { Loader2, Lock, RotateCcw, Save } from "lucide-react";
+import { Loader2, Lock, RotateCcw, Save, TriangleAlert } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import type { EnvLock } from "@/api";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -72,15 +73,21 @@ export function RestartBadge() {
   return <Badge variant="outline" className="font-normal text-muted-foreground">{t("settings.restartBadge")}</Badge>;
 }
 
-// EnvBadge marks a setting that an FT_* variable overrides at every boot: a
-// change here works until the next restart, then the variable wins again.
-export function EnvBadge({ env }: { env?: string }) {
+// EnvBadge marks a setting that an FT_* variable overrides at every boot.
+// While the field holds the variable's value it is a quiet note; once the user
+// changes it, it warns that the change only lasts until the next restart.
+export function EnvBadge({ lock, current }: { lock?: EnvLock; current: string | number }) {
   const { t } = useI18n();
-  if (!env) return null;
-  return (
-    <Badge variant="outline" className="border-amber-500/40 font-normal text-amber-600 dark:text-amber-400"
-      title={t("settings.envLockedHelp", { env })}>
-      <Lock /> {t("settings.envLocked", { env })}
+  if (!lock) return null;
+  const overridden = lock.value !== undefined && String(current) !== lock.value;
+  const help = t("settings.envLockedHelp", { env: lock.env });
+  return overridden ? (
+    <Badge variant="outline" className="border-amber-500/40 font-normal text-amber-600 dark:text-amber-400" title={help}>
+      <TriangleAlert /> {t("settings.envReverts", { env: lock.env, value: lock.value ?? "" })}
+    </Badge>
+  ) : (
+    <Badge variant="outline" className="font-normal text-muted-foreground" title={help}>
+      <Lock /> {t("settings.envLocked", { env: lock.env })}
     </Badge>
   );
 }

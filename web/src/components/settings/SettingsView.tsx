@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { HardDrive, Languages, Network, Play, Share2, ShieldCheck, Trash2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { toast } from "sonner";
-import { api, type Settings } from "@/api";
+import { api, type EnvLock, type Settings } from "@/api";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -58,7 +58,7 @@ export function SettingsView({ section: requested, onSection }: { section?: stri
   const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [securityDirty, setSecurityDirty] = useState(false);
-  const [locks, setLocks] = useState<Record<string, string>>({});
+  const [locks, setLocks] = useState<Record<string, EnvLock>>({});
   const active: SectionId = isSection(requested) ? requested : "storage";
 
   const load = useCallback(() => {
@@ -71,7 +71,7 @@ export function SettingsView({ section: requested, onSection }: { section?: stri
   useEffect(() => {
     // Optional information: without it the fields just show no lock badge.
     api.getSettingsEnv()
-      .then(({ locked }) => setLocks(Object.fromEntries(locked.map((l) => [l.field, l.env]))))
+      .then(({ locked }) => setLocks(Object.fromEntries(locked.map((l) => [l.field, l]))))
       .catch(() => {});
   }, []);
 

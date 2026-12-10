@@ -317,7 +317,7 @@ export const es: Dict = {
   "settings.loadError": "No se pudieron cargar los ajustes.",
   "settings.retry": "Reintentar",
   "settings.envLocked": "Fijado por {env}",
-  "settings.envLockedHelp": "La variable de entorno {env} fija este valor en cada arranque. Puedes cambiarlo aquí, pero vuelve al valor de la variable al reiniciar. Quita la variable para gestionarlo desde aquí.",
+  "settings.envLockedHelp": "La variable de entorno {env} fija este valor en cada arranque. Puedes cambiarlo aquí, pero vuelve al valor de la variable al reiniciar. Quita la variable de la configuración de tu contenedor para gestionarlo desde aquí.",
   "confirm.cancel": "Cancelar",
   "confirm.remove": "Eliminar",
   "confirm.removeFiles": "Eliminar con archivos",
@@ -337,4 +337,5 @@ export const es: Dict = {
   "restart.timeout": "FluxTorrent no volvió a tiempo. Revisa sus logs.",
   "restart.needsAuth": "Reiniciar desde aquí requiere una contraseña de acceso o un token de API. Reinicia el contenedor en su lugar.",
   "restart.failed": "No se pudo reiniciar: {msg}",
+  "settings.envReverts": "Vuelve a {value} al reiniciar ({env})",
 };

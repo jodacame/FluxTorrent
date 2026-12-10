@@ -90,6 +90,14 @@ export interface Settings {
   apiToken: string;
 }
 
+// A setting an FT_* variable overrides at every boot. value is what the
+// variable sets (absent for secrets).
+export interface EnvLock {
+  field: string;
+  env: string;
+  value?: string;
+}
+
 // Access-control settings (contract: docs/contracts/api/access-control.md).
 export interface Security {
   strict: boolean;
@@ -180,7 +188,7 @@ export const api = {
   getSettings: () => fetch("/api/settings").then((r) => j<Settings>(r)),
   // Settings that FT_* variables override at every boot (field = JSON path).
   getSettingsEnv: () =>
-    fetch("/api/settings/env").then((r) => j<{ locked: { field: string; env: string }[] }>(r)),
+    fetch("/api/settings/env").then((r) => j<{ locked: EnvLock[] }>(r)),
   putSettings: (s: Settings) =>
     fetch("/api/settings", {
       method: "PUT",

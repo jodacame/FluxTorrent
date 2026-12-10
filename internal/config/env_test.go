@@ -11,11 +11,23 @@ func TestEnvLocksMatchTheOverlay(t *testing.T) {
 	t.Setenv("FT_CACHE_SIZE_MB", "not-a-number") // ignored by the overlay → not locked
 	t.Setenv("FT_READAHEAD_MB", "0")             // 0 means unset → not locked
 
+	t.Setenv("FT_API_TOKEN", "s3cret")
+
 	got := map[string]string{}
 	for _, l := range EnvLocks() {
 		got[l.Field] = l.Env
+		switch l.Env {
+		case "FT_API_TOKEN":
+			if l.Value != "" {
+				t.Errorf("FT_API_TOKEN value must never be reported, got %q", l.Value)
+			}
+		case "FT_BT_PORT":
+			if l.Value != "51413" {
+				t.Errorf("FT_BT_PORT value = %q", l.Value)
+			}
+		}
 	}
-	want := map[string]string{"net.btPort": "FT_BT_PORT", "cache.path": "FT_CACHE_PATH"}
+	want := map[string]string{"net.btPort": "FT_BT_PORT", "cache.path": "FT_CACHE_PATH", "apiToken": "FT_API_TOKEN"}
 	if len(got) != len(want) {
 		t.Fatalf("locks = %v, want %v", got, want)
 	}
@@ -32,7 +44,7 @@ func TestEnvLocksMatchTheOverlay(t *testing.T) {
 	}
 	defer s.Close()
 	cfg := s.Get()
-	if cfg.Net.BTPort != 51413 || cfg.Cache.Path != "/media" {
+	if cfg.Net.BTPort != 51413 || cfg.Cache.Path != "/media" || cfg.APIToken != "s3cret" {
 		t.Errorf("overlay not applied: btPort=%d path=%q", cfg.Net.BTPort, cfg.Cache.Path)
 	}
 }

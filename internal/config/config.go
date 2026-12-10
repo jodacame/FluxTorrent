@@ -338,9 +338,10 @@ func normalize(cfg *Settings) {
 // field it overrides (as its JSON path) and how it is applied. A variable that
 // is unset, empty or unparsable does nothing.
 type envOverride struct {
-	env   string
-	field string
-	apply func(cfg *Settings, raw string) bool
+	env    string
+	field  string
+	apply  func(cfg *Settings, raw string) bool
+	secret bool // its value is never reported (EnvLocks)
 }
 
 func envString(set func(*Settings, string)) func(*Settings, string) bool {
@@ -360,14 +361,14 @@ func envNumber(set func(*Settings, int)) func(*Settings, string) bool {
 
 // envOverrides is the single list of FT_* variables that override settings.
 var envOverrides = []envOverride{
-	{"FT_LISTEN_HOST", "net.listenHost", envString(func(c *Settings, v string) { c.Net.ListenHost = v })},
-	{"FT_LISTEN_PORT", "net.listenPort", envNumber(func(c *Settings, v int) { c.Net.ListenPort = v })},
-	{"FT_BT_PORT", "net.btPort", envNumber(func(c *Settings, v int) { c.Net.BTPort = v })},
-	{"FT_CACHE_MODE", "cache.mode", envString(func(c *Settings, v string) { c.Cache.Mode = v })},
-	{"FT_CACHE_SIZE_MB", "cache.sizeMB", envNumber(func(c *Settings, v int) { c.Cache.SizeMB = v })},
-	{"FT_CACHE_PATH", "cache.path", envString(func(c *Settings, v string) { c.Cache.Path = v })},
-	{"FT_READAHEAD_MB", "cache.readaheadMB", envNumber(func(c *Settings, v int) { c.Cache.ReadaheadMB = v })},
-	{"FT_API_TOKEN", "apiToken", envString(func(c *Settings, v string) { c.APIToken = v })},
+	{"FT_LISTEN_HOST", "net.listenHost", envString(func(c *Settings, v string) { c.Net.ListenHost = v }), false},
+	{"FT_LISTEN_PORT", "net.listenPort", envNumber(func(c *Settings, v int) { c.Net.ListenPort = v }), false},
+	{"FT_BT_PORT", "net.btPort", envNumber(func(c *Settings, v int) { c.Net.BTPort = v }), false},
+	{"FT_CACHE_MODE", "cache.mode", envString(func(c *Settings, v string) { c.Cache.Mode = v }), false},
+	{"FT_CACHE_SIZE_MB", "cache.sizeMB", envNumber(func(c *Settings, v int) { c.Cache.SizeMB = v }), false},
+	{"FT_CACHE_PATH", "cache.path", envString(func(c *Settings, v string) { c.Cache.Path = v }), false},
+	{"FT_READAHEAD_MB", "cache.readaheadMB", envNumber(func(c *Settings, v int) { c.Cache.ReadaheadMB = v }), false},
+	{"FT_API_TOKEN", "apiToken", envString(func(c *Settings, v string) { c.APIToken = v }), true},
 }
 
 // EnvLock reports a setting that an FT_* variable overrides at every boot: it
@@ -375,6 +376,8 @@ var envOverrides = []envOverride{
 type EnvLock struct {
 	Field string `json:"field"` // JSON path in Settings, e.g. "net.btPort"
 	Env   string `json:"env"`
+	// Value the variable sets, as written; empty for secrets (FT_API_TOKEN).
+	Value string `json:"value,omitempty"`
 }
 
 // EnvLocks lists the settings the environment of this process overrides.
@@ -383,7 +386,11 @@ func EnvLocks() []EnvLock {
 	var probe Settings
 	for _, o := range envOverrides {
 		if raw := os.Getenv(o.env); raw != "" && o.apply(&probe, raw) {
-			locks = append(locks, EnvLock{Field: o.field, Env: o.env})
+			lock := EnvLock{Field: o.field, Env: o.env}
+			if !o.secret {
+				lock.Value = raw
+			}
+			locks = append(locks, lock)
 		}
 	}
 	return locks

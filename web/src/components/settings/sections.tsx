@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { HardDrive, Loader2, MemoryStick, Power, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { api, ApiError, type Settings } from "@/api";
+import { api, ApiError, type EnvLock, type Settings } from "@/api";
 import { fmtSize } from "@/util";
 import { useI18n } from "@/i18n";
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -32,8 +32,8 @@ import {
 export interface SectionProps {
   s: Settings;
   set: (next: Settings) => void;
-  // FT_* variable overriding a field, by JSON path ("cache.path" → "FT_CACHE_PATH").
-  locks: Record<string, string>;
+  // FT_* variables overriding fields, by JSON path ("cache.path").
+  locks: Record<string, EnvLock>;
 }
 
 export function StorageSection({ s, set, locks }: SectionProps) {
@@ -41,7 +41,7 @@ export function StorageSection({ s, set, locks }: SectionProps) {
   const cache = (patch: Partial<Settings["cache"]>) => set({ ...s, cache: { ...s.cache, ...patch } });
   return (
     <>
-      <SettingsCard title={t("card.cacheMode")} action={<EnvBadge env={locks["cache.mode"]} />}>
+      <SettingsCard title={t("card.cacheMode")} action={<EnvBadge lock={locks["cache.mode"]} current={s.cache.mode} />}>
         <ChoiceCards
           label={t("card.cacheMode")}
           value={s.cache.mode === "disk" ? "disk" : "ram"}
@@ -55,16 +55,16 @@ export function StorageSection({ s, set, locks }: SectionProps) {
 
       <SettingsCard title={t("card.memory")}>
         <NumberField label={t("settings.cacheSize")} help={t("settings.cacheSizeHelp")} unit={t("unit.mb")} min={1}
-          badge={<EnvBadge env={locks["cache.sizeMB"]} />}
+          badge={<EnvBadge lock={locks["cache.sizeMB"]} current={s.cache.sizeMB} />}
           value={s.cache.sizeMB} onChange={(sizeMB) => cache({ sizeMB })} />
         <NumberField label={t("settings.readahead")} help={t("settings.readaheadHelp")} unit={t("unit.mb")}
-          badge={<EnvBadge env={locks["cache.readaheadMB"]} />}
+          badge={<EnvBadge lock={locks["cache.readaheadMB"]} current={s.cache.readaheadMB} />}
           value={s.cache.readaheadMB} onChange={(readaheadMB) => cache({ readaheadMB })} />
       </SettingsCard>
 
       <SettingsCard title={t("card.diskFolder")}>
         <TextField label={t("settings.path")} help={t("settings.pathHelp")} value={s.cache.path}
-          badge={<EnvBadge env={locks["cache.path"]} />}
+          badge={<EnvBadge lock={locks["cache.path"]} current={s.cache.path} />}
           onChange={(path) => cache({ path })} />
         <DiskUsage />
       </SettingsCard>
@@ -113,7 +113,7 @@ export function NetworkSection({ s, set, locks }: SectionProps) {
 
       <SettingsCard title={t("card.connection")}>
         <NumberField label={t("settings.btPort")} help={t("settings.btPortHelp")} min={1}
-          badge={<>{restart}<EnvBadge env={locks["net.btPort"]} /></>}
+          badge={<>{restart}<EnvBadge lock={locks["net.btPort"]} current={s.net.btPort} /></>}
           value={s.net.btPort} onChange={(btPort) => net({ btPort: Math.min(65535, Math.round(btPort)) })} />
         <NumberField label={t("settings.maxConns")} help={t("settings.maxConnsHelp")} min={1}
           value={s.net.maxConns} onChange={(maxConns) => net({ maxConns })} />
