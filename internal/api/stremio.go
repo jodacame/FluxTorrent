@@ -80,25 +80,25 @@ func (s *Server) tryStremio(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-// stremioStream ensures the torrent exists (adding by infohash if needed) and
-// streams the 0-based file index.
+// stremioStream wakes or adds the torrent (ensureActive) and streams the
+// 0-based file index.
 func (s *Server) stremioStream(w http.ResponseWriter, r *http.Request, hash string, idx int) {
-	if _, ok := s.eng.Get(hash); !ok {
-		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
-		defer cancel()
-		if _, err := s.eng.Add(ctx, hash); err != nil {
-			writeErr(w, http.StatusBadGateway, err.Error())
-			return
-		}
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	hash, err := s.ensureActive(ctx, hash)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
 	}
 	s.serveStream(w, r, hash, idx)
 }
 
-// stremioEnsure adds the torrent by infohash (DHT metadata) and returns it.
+// stremioEnsure wakes or adds the torrent (ensureActive) and returns its stats.
 func (s *Server) stremioEnsure(w http.ResponseWriter, r *http.Request, hash string) {
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	if _, err := s.eng.Add(ctx, hash); err != nil {
+	hash, err := s.ensureActive(ctx, hash)
+	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}

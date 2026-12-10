@@ -182,11 +182,20 @@ func (s *Server) tsStream(w http.ResponseWriter, r *http.Request) {
 	}
 	idx := tsIndex(q.Get("index"))
 
-	// Resolve the hash, adding the torrent if a magnet/infohash was given.
-	hash := link
-	if strings.HasPrefix(link, "magnet:") || len(link) != 40 {
-		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
-		defer cancel()
+	// Resolve the hash: a bare infohash goes through the shared resolver (wake
+	// from the stored record, else add by hash); a magnet or URL is added
+	// (idempotent when already active).
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	var hash string
+	if isInfoHash(link) {
+		h, err := s.ensureActive(ctx, link)
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		hash = h
+	} else {
 		res, err := s.eng.Add(ctx, link)
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, err.Error())
@@ -215,7 +224,19 @@ func (s *Server) tsStream(w http.ResponseWriter, r *http.Request) {
 // GET /play/{hash}/{index} — streaming shortcut (1-based index).
 func (s *Server) tsPlay(w http.ResponseWriter, r *http.Request) {
 	idx := tsIndex(r.PathValue("index"))
-	s.serveStream(w, r, r.PathValue("hash"), idx)
+	hash := r.PathValue("hash")
+	if !isInfoHash(hash) {
+		writeErr(w, http.StatusNotFound, "torrent not found")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	hash, err := s.ensureActive(ctx, hash)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.serveStream(w, r, hash, idx)
 }
 
 // tsPlaylist returns an M3U playlist of the playable files.

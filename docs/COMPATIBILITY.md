@@ -37,9 +37,9 @@ docker run -d -p 8090:8090 -e FT_LISTEN_PORT=8090 \
 |---|---|---|
 | `GET /echo` | Server probe / version | Clients use it to detect availability |
 | `POST /torrents` | Control | actions: `list`, `add`, `get`, `rem`, `drop`, `set` |
-| `GET /stream/{name}?link=&index=&play` | Stream a file | `link` = infohash **or** magnet; `index` is **1-based** |
+| `GET /stream/{name}?link=&index=&play` | Stream a file | `link` = infohash **or** magnet; `index` is **1-based**. A bare infohash is woken from its saved record, or added by hash if FluxTorrent has never seen it |
 | `GET /stream?link=&index=&play` | Stream (nameless) | same semantics |
-| `GET /play/{hash}/{index}` | Stream shortcut | 1-based index |
+| `GET /play/{hash}/{index}` | Stream shortcut | 1-based index; same infohash handling as `/stream` |
 | `GET /stream/...?m3u` | M3U playlist | playable files only |
 | `GET /stream/...?stat` | Torrent JSON | live stats object |
 | `POST /settings` | Get/set settings | TorrServer field names (`CacheSize`, `ReaderReadAHead`) |
@@ -74,7 +74,7 @@ handler, so they coexist with the embedded UI without collisions.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /{infoHash}/{fileIdx}` | Stream a file (0-based, Range-capable). Adds by infohash (DHT) if not present. |
+| `GET /{infoHash}/{fileIdx}` | Stream a file (0-based, Range-capable). A known torrent is woken from its saved link (trackers, rules and seeding kept); an unknown one is added by infohash (DHT). |
 | `GET\|POST /{infoHash}/create` | Ensure the torrent is added; returns its stats |
 | `GET /{infoHash}/stats.json` | Torrent stats JSON |
 | `GET /stats.json` | Global stats JSON |

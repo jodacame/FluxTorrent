@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -197,5 +198,25 @@ func TestLockHashReleasesEntries(t *testing.T) {
 	eng.hashMu.Unlock()
 	if n != 0 {
 		t.Fatalf("hashLocks retained %d entries, want 0", n)
+	}
+}
+
+// A bare infohash must never overwrite a stored magnet / .torrent URL: that link
+// carries the trackers a later wake needs.
+func TestRecordLinkKeepsStoredLink(t *testing.T) {
+	eng := newTestEngine(t)
+	const hash = "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c"
+	if got := recordLink(eng.store, hash, hash); got != hash {
+		t.Errorf("unknown hash: got %q, want the bare hash", got)
+	}
+	if err := eng.store.SaveTorrent(config.TorrentRecord{Hash: hash, Link: "http://tracker/x.torrent"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := recordLink(eng.store, hash, strings.ToUpper(hash)); got != "http://tracker/x.torrent" {
+		t.Errorf("bare hash replaced the stored link: %q", got)
+	}
+	magnet := "magnet:?xt=urn:btih:" + hash
+	if got := recordLink(eng.store, hash, magnet); got != magnet {
+		t.Errorf("a full link must be stored as given, got %q", got)
 	}
 }

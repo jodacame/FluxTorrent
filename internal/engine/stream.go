@@ -14,6 +14,8 @@ var (
 	ErrNotFound = errors.New("torrent or file not found")
 	ErrNoPeers  = errors.New("no peers found within the timeout")
 	ErrNoMeta   = errors.New("torrent metadata not available")
+	// ErrUnknownTorrent: the hash is neither active nor in the persisted records.
+	ErrUnknownTorrent = errors.New("unknown torrent")
 )
 
 // StreamReader is a seekable, Range-friendly reader over one torrent file.

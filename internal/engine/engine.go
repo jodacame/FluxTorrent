@@ -492,12 +492,30 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 	}()
 
 	_ = e.store.SaveTorrent(config.TorrentRecord{
-		Hash: hash, Link: link, Name: t.Name(), AddedAt: m.addedAt.Unix(),
+		Hash: hash, Link: recordLink(e.store, hash, link), Name: t.Name(), AddedAt: m.addedAt.Unix(),
 		StorageMode: mode, SeedUntilRatio: dec.SeedRatio, SeedUntilMinutes: dec.SeedMinutes,
 		BytesUp: m.baseUp, BytesDown: m.baseDown, SeedStartedAt: rec0(m.seedStartedAt),
 	})
 
 	return &AddResult{Hash: hash, Name: t.Name(), Files: files, Playable: playable, Warnings: warnings}, nil
+}
+
+// recordLink is the link to persist for hash. A bare infohash never replaces a
+// stored magnet or .torrent URL: those carry the trackers (and private-tracker
+// passkeys) that a later wake needs, while the bare hash only works over DHT.
+func recordLink(store *config.Store, hash, link string) string {
+	if !isBareInfoHash(link) {
+		return link
+	}
+	if rec, ok := store.GetTorrent(hash); ok && rec.Link != "" {
+		return rec.Link
+	}
+	return link
+}
+
+func isBareInfoHash(link string) bool {
+	link = strings.TrimSpace(link)
+	return len(link) == 40 && !strings.HasPrefix(link, "magnet:") && !isHTTPURL(link)
 }
 
 // rec0 returns a unix timestamp or 0 for a zero time.
@@ -554,7 +572,7 @@ func (e *Engine) Ensure(ctx context.Context, hash string) (*managed, error) {
 	}
 	rec, found := e.store.GetTorrent(hash)
 	if !found {
-		return nil, errors.New("unknown torrent")
+		return nil, ErrUnknownTorrent
 	}
 	if _, err := e.Add(ctx, rec.Link); err != nil {
 		return nil, err
