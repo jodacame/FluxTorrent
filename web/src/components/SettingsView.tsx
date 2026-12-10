@@ -7,8 +7,6 @@ import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -20,6 +18,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { HelpDialog } from "@/components/HelpDialog";
+import { Group, NumField, SwitchField, TextField } from "@/components/SettingsFields";
+import { SecuritySection } from "@/components/SecuritySection";
 
 export function SettingsView() {
   const { t, lang, setLang, locales } = useI18n();
@@ -117,6 +117,8 @@ export function SettingsView() {
               onChange={(v) => setS({ ...s, net: { ...s.net, upKbps: v } })} />
           </Group>
 
+          <SecuritySection />
+
           <Group title={t("settings.seeding")}>
             <SwitchField label={t("settings.seedEnabled")} help={t("settings.seedEnabledHelp")} value={s.seed.enabled}
               onChange={(v) => setS({ ...s, seed: { ...s.seed, enabled: v } })} />
@@ -200,16 +202,6 @@ function DiskUsage() {
   );
 }
 
-function Group({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="rounded-lg border bg-card p-4">
-      <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</h3>
-      <Separator className="mb-3" />
-      <div className="flex flex-col gap-3">{children}</div>
-    </section>
-  );
-}
-
 function ModeCard({ active, title, help, onClick }: { active: boolean; title: string; help: string; onClick: () => void }) {
   return (
     <button
@@ -222,42 +214,6 @@ function ModeCard({ active, title, help, onClick }: { active: boolean; title: st
       <div className="text-sm font-medium">{title}</div>
       <div className="text-xs text-muted-foreground">{help}</div>
     </button>
-  );
-}
-
-function NumField({ label, help, value, onChange }: { label: string; help: string; value: number; onChange: (v: number) => void }) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <div>
-        <Label className="text-sm">{label}</Label>
-        <p className="text-xs text-muted-foreground">{help}</p>
-      </div>
-      <Input type="number" value={value} onChange={(e) => onChange(Number(e.target.value))} className="h-8 w-28 text-right tabular" />
-    </div>
-  );
-}
-
-function TextField({ label, help, value, onChange }: { label: string; help: string; value: string; onChange: (v: string) => void }) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <div>
-        <Label className="text-sm">{label}</Label>
-        <p className="text-xs text-muted-foreground">{help}</p>
-      </div>
-      <Input value={value} onChange={(e) => onChange(e.target.value)} className="h-8 w-56 font-mono text-xs" />
-    </div>
-  );
-}
-
-function SwitchField({ label, help, value, onChange }: { label: string; help: string; value: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <div>
-        <Label className="text-sm">{label}</Label>
-        <p className="text-xs text-muted-foreground">{help}</p>
-      </div>
-      <Switch checked={value} onCheckedChange={onChange} />
-    </div>
   );
 }
 

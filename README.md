@@ -210,6 +210,7 @@ Everything is editable in the **Settings** screen (with a built-in help guide) a
 | `FT_API_TOKEN` | _(empty)_ | Optional `Authorization: Bearer <token>` for `/api/*` (machine clients) |
 | `FT_AUTH_PASSWORD` | _(empty)_ | Set to require a **password login** on the UI + `/api/*`. Empty = no login |
 | `FT_AUTH_SESSION_HOURS` | `168` | How long a UI login stays valid (session cookie lifetime) |
+| `FT_ACCESS_RESET` | _(empty)_ | `1` = at boot, turn **strict mode off** and clear **allowed networks** (use it if you locked yourself out) |
 | `FT_CONFIG_DIR` | `/config` | Where the bbolt DB lives |
 
 From the UI you can also tune: download/upload speed limits, max active torrents, no-peers
@@ -251,7 +252,7 @@ environment:
 
 - **Empty (default) → no login**, everything stays open (unchanged behavior).
 - **Set → a login screen gates the UI.** A successful login issues an **HttpOnly,
-  SameSite** session cookie (marked **`Secure`** automatically when served over HTTPS),
+  SameSite=Strict** session cookie (marked **`Secure`** automatically when served over HTTPS),
   valid for `FT_AUTH_SESSION_HOURS` (default **168 h / 7 days**). There is **no password
   recovery** — it's the value of the env var; change the variable and restart to rotate it.
 - Login attempts are **rate-limited per IP** (5 failures → a short lockout) and the
@@ -264,7 +265,37 @@ environment:
   session. Either a valid session **or** the bearer token is accepted.
 
 > Going public? Always put it behind **TLS** (a reverse proxy) so the session cookie is
-> `Secure`, and prefer a **VPN** when you can. See [Security](#security).
+> `Secure`, turn on **strict mode** (below), and prefer a **VPN** when you can. See [Security](#security).
+
+### Exposing FluxTorrent to the internet (strict mode)
+
+At home, players need no credentials and nothing changes. Before you open FluxTorrent to
+the internet, go to **Settings → Access & security**:
+
+1. Set **`FT_AUTH_PASSWORD`** (or an API token) first — strict mode needs an admin credential.
+2. **Create a player key.** It can only **play and add** torrents; it can never change
+   settings, delete anything or reach `/api/*`. Rotate it any time (old links stop working).
+3. Turn on **Require a key for players**. Every stream and player-compat request (`/stream`,
+   `/play`, `/torrents`, `/settings`, torrent2http and Stremio routes) then needs the key.
+   `/api/health`, `/echo`, the login flow and the UI bundle stay public.
+4. Optional: **Trusted networks** (e.g. `192.168.1.0/24`) — players there need no key, so
+   saved links at home keep working. **Allowed networks** — refuse every other address,
+   even with a key (loopback is always allowed for the health check).
+
+How a player sends the key — pick what your client supports:
+
+| Client takes… | Use |
+|---|---|
+| A server base URL (Stremio-style add-ons, Nuvio) | `https://your-host/k/<key>` |
+| A single link | `…/stream/<hash>/0?token=<key>` |
+| A user + password (TorrServer apps) | any user, the key as the password (HTTP Basic) |
+| Custom headers | `Authorization: Bearer <key>` |
+
+Behind a reverse proxy, FluxTorrent reads the real client address from `X-Forwarded-For`
+**only** when the request comes from a trusted proxy (default: local and private
+networks; set **Trusted proxies** to your proxy's address to tighten it). A client
+reaching the port directly can't fake its address. Locked yourself out? Restart with
+`FT_ACCESS_RESET=1`.
 
 ### Disk cleanup (disk mode)
 
@@ -392,12 +423,15 @@ reach the port can control it.
   for machine clients (scripts, integrations). Either a valid session or the bearer
   token is accepted.
 - Both guard the **UI, all `/api/*`, and the mutating player-compat actions**
-  (`rem`/`set` on `/torrents`, `set` on `/settings`). What a player actually needs to
-  play — `add`/`get`/`drop`, `/stream`, `/echo` — **stays open by design** so external
-  players (Kodi/Stremio/VLC) work without credentials. Stream URLs require the torrent
-  infohash, which is effectively unguessable.
-- To expose it publicly, **always add TLS** (a reverse proxy) and prefer keeping it
-  behind a **VPN** when you can.
+  (`rem`/`set` on `/torrents`, `set` on `/settings`). By default what a player needs to
+  play — `add`/`get`/`drop`, `/stream`, `/echo` — **stays open** so external players
+  (Kodi/Stremio/VLC) work without credentials on a home network.
+- **Strict mode** (opt-in, Settings → Access & security) closes the player routes too:
+  they then need the **player key** or a **trusted network**, and an optional
+  **allow-list** of networks refuses everyone else. See
+  [Exposing FluxTorrent to the internet](#exposing-fluxtorrent-to-the-internet-strict-mode).
+- To expose it publicly, **always add TLS** (a reverse proxy), turn on strict mode, and
+  prefer keeping it behind a **VPN** when you can.
 
 Full details and how to report vulnerabilities: **[SECURITY.md](SECURITY.md)**.
 

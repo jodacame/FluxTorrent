@@ -46,8 +46,9 @@ func (s *Server) withLogging(next http.Handler) http.Handler {
 		if len(ua) > 40 {
 			ua = ua[:40]
 		}
-		addr := clientAddr(r)
-		log.Printf("→ %s %s%s%s  UA=%q ip=%s", r.Method, r.URL.Path, q, rng, ua, addr)
+		addr := s.clientAddr(r)
+		path := redactKeyPath(r.URL.Path) // never log a player key carried in the path
+		log.Printf("→ %s %s%s%s  UA=%q ip=%s", r.Method, path, q, rng, ua, addr)
 
 		start := time.Now()
 		lw := &logRW{ResponseWriter: w}
@@ -66,7 +67,7 @@ func (s *Server) withLogging(next http.Handler) http.Handler {
 					cur := atomic.LoadInt64(&lw.bytes)
 					rate := float64(cur-last) / 10 / 1024 / 1024
 					last = cur
-					log.Printf("… %s %s  ip=%s sent=%dMB rate=%.2fMB/s", r.Method, r.URL.Path, addr, cur>>20, rate)
+					log.Printf("… %s %s  ip=%s sent=%dMB rate=%.2fMB/s", r.Method, path, addr, cur>>20, rate)
 				}
 			}
 		}()
@@ -78,7 +79,7 @@ func (s *Server) withLogging(next http.Handler) http.Handler {
 		if e := lw.writeErr(); e != nil {
 			werr = fmt.Sprintf(" werr=%q", e.Error())
 		}
-		log.Printf("← %s %s%s  %d (%dB) %s ip=%s%s", r.Method, r.URL.Path, q, lw.status, atomic.LoadInt64(&lw.bytes), time.Since(start).Round(time.Millisecond), addr, werr)
+		log.Printf("← %s %s%s  %d (%dB) %s ip=%s%s", r.Method, path, q, lw.status, atomic.LoadInt64(&lw.bytes), time.Since(start).Round(time.Millisecond), addr, werr)
 	})
 }
 

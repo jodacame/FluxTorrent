@@ -29,9 +29,15 @@ public address:
 - **The token only protects `/api/*`.** The streaming endpoint (`/stream/...`) and
   the compatibility endpoints (TorrServer `/echo`,`/torrents`,`/stream`,`/play`,`/settings`;
   Stremio `/{infoHash}/...`; torrent2http `/status`,`/ls`,`/get`,`/files`) stay
-  **open by design** so media players can reach them without embedding credentials.
-  If you need those locked down, put FluxTorrent behind a reverse proxy that
-  enforces auth/allowlists.
+  **open by default** so media players can reach them without embedding credentials.
+  To lock them down, turn on **strict mode** (Settings → Access & security): they then
+  need the player key (Bearer, HTTP Basic, `?token=` or the `/k/<key>/` prefix) or a
+  trusted network, and an optional allow-list refuses every other address.
+- **Client addresses behind a proxy.** `X-Forwarded-For` is honoured only from trusted
+  proxies (default: loopback and private ranges), so a client reaching the port
+  directly cannot fake its address to dodge the login lock-out or the network rules.
+- **The player key is stored in the bbolt DB** under `/config` in plaintext, like the
+  API token. It only grants playback and adding torrents.
 - **CORS is permissive (`*`)** and the server **binds `0.0.0.0`** by default so it's
   reachable on your network. Restrict exposure at the network layer.
 - **The container runs as root** for bind-mount volume compatibility. You can drop

@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
-	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -19,10 +18,10 @@ import (
 // authState holds the optional single-password UI authentication (SPEC §7).
 //
 // Authentication is OFF by default and turns ON only when FT_AUTH_PASSWORD is
-// set, so existing open deployments keep working unchanged. When on, the UI and
-// /api/* require either a valid session cookie (browser login) or the API
-// bearer token (machine clients). /stream and the player-compat endpoints stay
-// open regardless, because external players cannot log in interactively.
+// set, so existing open deployments keep working unchanged. Who may call which
+// route is decided in access.go (contract: docs/contracts/api/access-control.md).
+// The session cookie is SameSite=Strict so a link from another site cannot ride
+// an admin session into a state-changing GET.
 type authState struct {
 	password   string        // empty → UI login disabled
 	secret     []byte        // random per-boot HMAC key for session cookies
@@ -118,7 +117,7 @@ func (a *authState) issueCookie(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   isHTTPS(r),
-		SameSite: http.SameSiteLaxMode,
+		SameSite: http.SameSiteStrictMode,
 		Expires:  exp,
 		MaxAge:   int(a.sessionTTL.Seconds()),
 	})
@@ -132,7 +131,7 @@ func (a *authState) clearCookie(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   isHTTPS(r),
-		SameSite: http.SameSiteLaxMode,
+		SameSite: http.SameSiteStrictMode,
 		MaxAge:   -1,
 	})
 }
@@ -190,68 +189,6 @@ func (s *Server) authConfigured() bool {
 	return s.auth.loginEnabled() || s.store.Get().APIToken != ""
 }
 
-// requestAuthorized reports whether r carries valid credentials: a session
-// cookie (browser) or the API bearer token (machine clients). Returns true when
-// no authentication is configured.
-func (s *Server) requestAuthorized(r *http.Request) bool {
-	if !s.authConfigured() {
-		return true
-	}
-	if s.auth.validSession(r) {
-		return true
-	}
-	token := s.store.Get().APIToken
-	return token != "" && r.Header.Get("Authorization") == "Bearer "+token
-}
-
-// requireAuth writes a 401 and returns false when the request lacks credentials.
-// Used to gate mutating player-compat actions (rem/set) that no player needs but
-// that would otherwise let anyone reaching the port modify server state.
-func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) bool {
-	if s.requestAuthorized(r) {
-		return true
-	}
-	writeErr(w, http.StatusUnauthorized, "authentication required")
-	return false
-}
-
-// withAuth gates the UI and /api/* when authentication is configured. It accepts
-// either a session cookie (browser) or the API bearer token (machine clients).
-// /stream and the player-compat endpoints (non-/api paths) always pass through;
-// the few mutating compat actions are gated inside their handlers instead.
-func (s *Server) withAuth(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Auth is active only when a password and/or an API token is configured.
-		if !s.authConfigured() {
-			next.ServeHTTP(w, r)
-			return
-		}
-		path := r.URL.Path
-		// Only /api/* is gated. The SPA shell, /stream and player-compat routes
-		// stay open (the login screen lives in the open SPA bundle; players and
-		// saved stream URLs keep working without a session — SPEC §7).
-		if !strings.HasPrefix(path, "/api/") || isAuthOpenPath(path) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if s.requestAuthorized(r) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		writeErr(w, http.StatusUnauthorized, "authentication required")
-	})
-}
-
-// isAuthOpenPath lists the /api/* endpoints that must stay reachable without a
-// session so the login flow and health checks work.
-func isAuthOpenPath(path string) bool {
-	switch path {
-	case "/api/login", "/api/logout", "/api/auth", "/api/health":
-		return true
-	}
-	return false
-}
-
 // handleAuthStatus tells the UI whether to show a login screen and whether the
 // current request is already authenticated.
 func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
@@ -268,7 +205,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "password authentication is not configured")
 		return
 	}
-	ip := loginIP(r)
+	ip := s.clientIP(r).String()
 	if locked, retry := s.auth.throttle(ip); locked {
 		w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
 		writeErr(w, http.StatusTooManyRequests, "too many attempts, try again later")
@@ -305,13 +242,4 @@ func isHTTPS(r *http.Request) bool {
 		return true
 	}
 	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
-}
-
-// loginIP is the throttling key: the real client IP, honoring X-Forwarded-For.
-func loginIP(r *http.Request) string {
-	host := clientAddr(r)
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		return h
-	}
-	return host
 }

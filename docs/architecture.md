@@ -1,0 +1,56 @@
+---
+type: architecture
+kit: 2
+title: Architecture
+status: active
+summary: One Go process: anacrolix torrent engine façade, bbolt settings store and an HTTP layer with native, compat and UI routes.
+owner: jodacame
+updated: 2026-12-10
+scope: whole project
+paths: cmd/**, internal/**, embed.go, web/src/**
+tags: architecture, go, http
+---
+
+# Architecture
+
+## Overview
+
+```
+player / add-on ──HTTP──▶ internal/api ──▶ internal/engine ──▶ anacrolix/torrent ──▶ swarm
+       UI (web/) ──HTTP/WS─┘     │                 │
+                                 └──▶ internal/config (bbolt: settings, rules, torrent records)
+```
+
+A request reaches `internal/api`, which authenticates it (access control, see
+`docs/contracts/api/access-control.md`), maps the client's protocol (native, TorrServer, Stremio,
+torrent2http) onto the engine, and serves bytes through one shared `serveStream`. The engine owns
+torrent lifecycle, storage (bounded RAM LRU or disk) and three background loops (seed enforcer,
+janitor, stats broadcast).
+
+## Layers and modules
+
+| Module | Responsibility |
+|---|---|
+| `cmd/fluxtorrent` | Wiring, memory limit, graceful shutdown |
+| `internal/config` | bbolt store: settings, rules, torrent records; `FT_*` boot-time env overlay |
+| `internal/engine` | Torrent façade, storage, streaming readers, janitor, seeding |
+| `internal/rules` | Ordered match → action evaluation |
+| `internal/classify` | Compressed release / playability detection |
+| `internal/api` | REST + WebSocket, access control, compat layers, SPA |
+| `web/` | React + Vite UI, i18n (es/en), embedded with `go:embed` |
+
+Dependencies point inward: `api` → `engine` → `config`; `engine` never imports `api`.
+
+## Decisions that shape it
+
+- One streaming path (`serveStream`) for every client so behaviour is identical everywhere.
+- Idempotent add; a saved stream URL always wakes its torrent from the persisted record.
+- Access control is opt-in and additive: a default install keeps the open, player-friendly
+  behaviour; an exposed install turns on strict mode.
+
+## Constraints
+
+- No Go/Node on the host: build and test in containers (see `CLAUDE.md`).
+- `go:embed all:web/dist` needs `web/dist` to exist before any Go command.
+- Settings changes are hot unless documented as restart-only (client-level network options).
+- Existing installs must upgrade without behaviour changes; new options default to off / empty.

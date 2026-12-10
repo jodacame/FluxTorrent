@@ -11,7 +11,7 @@ import {
   X,
   LogOut,
 } from "lucide-react";
-import { api, connectEvents, type TorrentInfo } from "./api";
+import { api, connectEvents, setStreamToken, type TorrentInfo } from "./api";
 import { copyText, shortName } from "./util";
 import { useI18n } from "./i18n";
 import { useIsDesktop } from "@/hooks/use-media-query";
@@ -66,6 +66,7 @@ export default function App({
 
   useEffect(() => {
     api.health().then((h) => setVersion(h.version)).catch(() => {});
+    api.getSecurity().then(setStreamToken).catch(() => {});
     api.list().then(ingest).catch(() => {});
     const off = connectEvents((e) => {
       if (e.type === "stats") ingest(e.torrents);

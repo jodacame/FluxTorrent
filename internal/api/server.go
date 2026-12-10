@@ -51,6 +51,10 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	mux.HandleFunc("GET /api/security", s.getSecurity)
+	mux.HandleFunc("PUT /api/security", s.putSecurity)
+	mux.HandleFunc("POST /api/security/player-key", s.rotatePlayerKey)
+	mux.HandleFunc("DELETE /api/security/player-key", s.deletePlayerKey)
 	mux.HandleFunc("GET /api/rules", s.getRules)
 	mux.HandleFunc("PUT /api/rules", s.putRules)
 
@@ -72,7 +76,9 @@ func (s *Server) Handler() http.Handler {
 	// Root handler: Stremio streaming-server compat (root-level paths) → SPA.
 	mux.Handle("/", s.rootHandler())
 
-	h := s.withAuth(s.withCORS(mux))
+	// CORS first so a browser preflight is answered before any credential is
+	// asked for; access control then guards every real request.
+	h := s.withCORS(s.withAccess(mux))
 	if httpLogOn {
 		h = s.withLogging(h) // FT_HTTP_LOG=1 — per-request logging for debugging clients
 	}
@@ -80,7 +86,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 // --- middleware ---
-// withAuth lives in auth.go.
+// withAccess lives in access.go.
 
 func (s *Server) withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +196,7 @@ func (w *meterRW) Flush() {
 func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, hash string, index int) {
 	reqStart := parseRangeStart(r.Header.Get("Range"))
 
-	client := engine.StreamClient{Addr: clientAddr(r), Agent: r.UserAgent()}
+	client := engine.StreamClient{Addr: s.clientAddr(r), Agent: r.UserAgent()}
 
 	// Fully downloaded files go straight from disk via http.ServeFile (kernel
 	// sendfile) — byte-identical to a plain static file server. The torrent
@@ -297,6 +303,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid settings body")
 		return
 	}
+	// Strict mode must always keep an admin credential, or nobody could manage
+	// the server any more (access-control contract, rule 4).
+	if cfg.APIToken == "" && s.store.Get().APIToken != "" && !s.auth.loginEnabled() && s.store.Security().Strict {
+		writeErr(w, http.StatusConflict, "strict mode is on and the API token is the only admin credential: turn strict mode off before removing it")
+		return
+	}
 	if err := s.store.Put(cfg); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -350,18 +362,6 @@ func (s *Server) broadcastLoop() {
 
 // Version is set at build time via -ldflags, defaults below.
 var Version = "0.3.0"
-
-// clientAddr returns the player's source address, honoring X-Forwarded-For when
-// FluxTorrent sits behind a reverse proxy.
-func clientAddr(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if i := strings.IndexByte(xff, ','); i > 0 {
-			return strings.TrimSpace(xff[:i])
-		}
-		return strings.TrimSpace(xff)
-	}
-	return r.RemoteAddr
-}
 
 func parseRangeStart(h string) int64 {
 	if !strings.HasPrefix(h, "bytes=") {

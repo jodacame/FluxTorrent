@@ -148,6 +148,7 @@ type Store struct {
 	db  *bolt.DB
 	mu  sync.RWMutex
 	cur Settings
+	sec SecurityPolicy
 }
 
 // Open opens (or creates) the bbolt database at path and loads settings,
@@ -172,7 +173,15 @@ func Open(path string) (*Store, error) {
 		applyEnv(&cfg)
 		s.cur = cfg
 		out, _ := json.Marshal(cfg)
-		return tx.Bucket(bSettings).Put(kSettings, out)
+		if err := tx.Bucket(bSettings).Put(kSettings, out); err != nil {
+			return err
+		}
+		sec, err := loadSecurity(tx)
+		if err != nil {
+			return err
+		}
+		s.sec = sec
+		return nil
 	}); err != nil {
 		_ = db.Close()
 		return nil, err

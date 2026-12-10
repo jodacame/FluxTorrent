@@ -90,6 +90,20 @@ export interface Settings {
   apiToken: string;
 }
 
+// Access-control settings (contract: docs/contracts/api/access-control.md).
+export interface Security {
+  strict: boolean;
+  playerKey: string;
+  trustedNetworks: string[];
+  allowedNetworks: string[];
+  trustedProxies: string[];
+  defaultTrustedProxies: string[];
+  yourIP: string;
+  authConfigured: boolean;
+}
+
+export type SecurityUpdate = Pick<Security, "strict" | "trustedNetworks" | "allowedNetworks" | "trustedProxies">;
+
 export interface AddResult {
   hash: string;
   name: string;
@@ -108,6 +122,13 @@ export interface Rule {
   seed?: { maxRatio: number; maxMinutes: number };
   maxConns?: number;
   note: string;
+}
+
+// In strict mode, playback links handed to external players must carry the
+// player key. Kept here so streamUrl stays a plain synchronous builder.
+let streamToken = "";
+export function setStreamToken(sec: Pick<Security, "strict" | "playerKey"> | null) {
+  streamToken = sec?.strict ? sec.playerKey : "";
 }
 
 // Notified when an authenticated request comes back 401 (session expired/missing),
@@ -176,7 +197,17 @@ export const api = {
       j<{ removed: number; freedBytes: number }>(r)
     ),
   streamUrl: (hash: string, index: number) =>
-    `${location.origin}/stream/${hash}/${index}`,
+    `${location.origin}/stream/${hash}/${index}` + (streamToken ? `?token=${encodeURIComponent(streamToken)}` : ""),
+
+  getSecurity: () => fetch("/api/security").then((r) => j<Security>(r)),
+  putSecurity: (u: SecurityUpdate) =>
+    fetch("/api/security", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(u),
+    }).then((r) => j<Security>(r)),
+  rotatePlayerKey: () => fetch("/api/security/player-key", { method: "POST" }).then((r) => j<Security>(r)),
+  deletePlayerKey: () => fetch("/api/security/player-key", { method: "DELETE" }).then((r) => j<Security>(r)),
 
   authStatus: () => fetch("/api/auth").then((r) => j<AuthStatus>(r)),
   login: async (password: string) => {
