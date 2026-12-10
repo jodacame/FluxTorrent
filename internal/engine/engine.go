@@ -572,6 +572,19 @@ func (e *Engine) Ensure(ctx context.Context, hash string) (*managed, error) {
 	}
 	rec, found := e.store.GetTorrent(hash)
 	if !found {
+		// Not known yet — unless an Add of it is in progress right now.
+		waited, err := e.waitHashIdle(ctx, hash)
+		if err != nil {
+			return nil, ErrNoMeta // still resolving when the caller gave up
+		}
+		if waited {
+			e.mu.Lock()
+			m, ok = e.managed[hash]
+			e.mu.Unlock()
+			if ok {
+				return m, nil
+			}
+		}
 		return nil, ErrUnknownTorrent
 	}
 	if _, err := e.Add(ctx, rec.Link); err != nil {

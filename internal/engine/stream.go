@@ -37,6 +37,9 @@ func (s *StreamReader) Close() error { s.closer(); return nil }
 // It blocks until the first bytes are reachable or the no-peers timeout (504).
 func (e *Engine) OpenStream(ctx context.Context, hash string, index int, reqStart int64, client StreamClient) (*StreamReader, error) {
 	m, err := e.Ensure(ctx, hash)
+	if errors.Is(err, ErrNoMeta) {
+		return nil, ErrNoMeta
+	}
 	if err != nil {
 		return nil, ErrNotFound
 	}
@@ -118,6 +121,9 @@ type FileMeta struct {
 // so a HEAD probe cannot disturb a playback in progress.
 func (e *Engine) FileInfo(ctx context.Context, hash string, index int) (FileMeta, error) {
 	m, err := e.Ensure(ctx, hash)
+	if errors.Is(err, ErrNoMeta) {
+		return FileMeta{}, ErrNoMeta
+	}
 	if err != nil {
 		return FileMeta{}, ErrNotFound
 	}
