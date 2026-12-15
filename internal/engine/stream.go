@@ -287,6 +287,9 @@ func (e *Engine) releaseReader(m *managed) {
 		}
 	}
 	m.mu.Unlock()
+	if last {
+		e.notePlayed(m.hash)
+	}
 	if last && delay <= 0 {
 		e.release(m, gen)
 	}

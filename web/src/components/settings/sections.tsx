@@ -181,6 +181,8 @@ export function SharingSection({ s, set }: SectionProps) {
             <NumberField label={t("settings.privateHours")} help={t("settings.privateHoursHelp")} unit={t("unit.hours")}
               zeroLabel={t("settings.unlimited")} value={Math.round(s.seed.privateMaxMinutes / 60)}
               onChange={(h) => seed({ privateMaxMinutes: Math.round(h) * 60 })} />
+            <SwitchField label={t("settings.privateDownloadAll")} help={t("settings.privateDownloadAllHelp")}
+              value={s.seed.privateDownloadAll} onChange={(privateDownloadAll) => seed({ privateDownloadAll })} />
           </>
         )}
       </SettingsCard>

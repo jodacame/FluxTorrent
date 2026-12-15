@@ -34,6 +34,10 @@ type Seed struct {
 	PrivateAuto       bool    `json:"privateAuto"`
 	PrivateMaxRatio   float64 `json:"privateMaxRatio"`
 	PrivateMaxMinutes int     `json:"privateMaxMinutes"`
+	// PrivateDownloadAll makes an auto-seeded private torrent download the
+	// whole content once idle, so it can be shared and watched later. Off, it
+	// shares only the pieces it already has (decision 0001).
+	PrivateDownloadAll bool `json:"privateDownloadAll"`
 }
 
 // Net settings (SPEC §6.3). The lower block is "advanced" — sensible defaults,
@@ -107,6 +111,9 @@ type Settings struct {
 type SeedTarget struct {
 	MaxRatio   float64 `json:"maxRatio"`
 	MaxMinutes int     `json:"maxMinutes"`
+	// DownloadAll: nil or true downloads the whole content to seed it (the
+	// keepSeed default); false shares only the pieces already downloaded.
+	DownloadAll *bool `json:"downloadAll,omitempty"`
 }
 
 // Rule is a single match→action entry (SPEC §6.4).
@@ -149,7 +156,7 @@ const (
 func Defaults() Settings {
 	return Settings{
 		Cache:             Cache{Mode: "ram", SizeMB: 1024, Path: "/downloads", ReadaheadMB: 64},
-		Seed:              Seed{Enabled: false, DropAfterPlayback: true, MaxRatio: 0, MaxMinutes: 0, PrivateAuto: true, PrivateMaxRatio: 1.0, PrivateMaxMinutes: 4320},
+		Seed:              Seed{Enabled: false, DropAfterPlayback: true, MaxRatio: 0, MaxMinutes: 0, PrivateAuto: true, PrivateMaxRatio: 1.0, PrivateMaxMinutes: 4320, PrivateDownloadAll: true},
 		Net:               Net{ListenHost: "0.0.0.0", ListenPort: 7001, BTPort: 42069, DHT: true, MaxConns: 200, DownKbps: 0, UpKbps: 0, EncryptHeaders: false, IPv6: true, UTP: true, DisconnectTimeoutSec: 0},
 		Trackers:          Trackers{List: append([]string(nil), DefaultTrackers...)},
 		Limits:            Limits{MaxActiveTorrents: 8},
@@ -331,6 +338,32 @@ func (s *Store) GetTorrent(hash string) (TorrentRecord, bool) {
 		return nil
 	})
 	return r, found
+}
+
+// UpdateTorrent applies fn to the stored record of hash inside one write
+// transaction, so concurrent updates of different fields do not overwrite each
+// other. It reports false, changing nothing, when there is no such record.
+func (s *Store) UpdateTorrent(hash string, fn func(*TorrentRecord)) (bool, error) {
+	found := false
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bTorrents)
+		raw := b.Get([]byte(hash))
+		if raw == nil {
+			return nil
+		}
+		var r TorrentRecord
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return err
+		}
+		fn(&r)
+		out, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		found = true
+		return b.Put([]byte(hash), out)
+	})
+	return found && err == nil, err
 }
 
 // DeleteTorrent removes a torrent record.

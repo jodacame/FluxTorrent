@@ -73,8 +73,10 @@ Most torrent streamers treat private trackers as an afterthought. FluxTorrent is
 - **Smart seeding to satisfy ratio/time** — automatically seeds a private torrent until it
   reaches your target **ratio _or_ seed time** (whichever first), then releases it. This is the
   classic hit-and-run rule, handled for you. Progress is persisted, so seeding survives restarts.
-- **Forces disk storage** for private torrents (you can't seed what RAM discards) and downloads
-  the full content so there's something to share.
+- **Forces disk storage** for private torrents (you can't seed what RAM discards) and, by default,
+  downloads the full content once you stop watching, so there's something to share and it is
+  ready to watch later. Turn off **Download complete to share** to share only what you watched
+  (some trackers may need the full download to reach their ratio).
 - **No leaks** — private torrents never use DHT/PEX/LSD (enforced by the protocol), and you can
   **force header encryption** to get past torrent-blocking ISPs.
 - **Per-source rules** can fine-tune any source further (seed targets, storage mode, connection
@@ -344,8 +346,10 @@ back under the cap.
 
 Rules are evaluated **in order, first match wins** (edit them in the **Rules** screen):
 
-- **`keepSeed`** — download fully, save to disk, and seed until `maxRatio` **or** `maxMinutes`
-  is reached (whichever first; `0` = ∞), then drop. Ideal for private trackers.
+- **`keepSeed`** — save to disk and seed until `maxRatio` **or** `maxMinutes` is reached
+  (whichever first; `0` = ∞), then drop. Ideal for private trackers. By default it downloads the
+  whole torrent once idle; with **Download complete** off it shares only what was already
+  downloaded, and the time counts from the last playback.
 - **`forceDisk` / `forceRam`** — override the storage mode for matching torrents.
 - **`reject`** — refuse a flaky source (with a reason returned to the client).
 - **`prefer`** — bias peer selection / keep-alive priority.

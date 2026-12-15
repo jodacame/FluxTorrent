@@ -110,6 +110,9 @@ type managed struct {
 	sRatio   float64
 	sMinutes int
 	private  bool
+	// downloadAll makes a keepSeed torrent fetch the whole content once idle;
+	// without it the torrent shares only the pieces it already has.
+	downloadAll bool
 
 	mu          sync.Mutex
 	readers     int
@@ -440,6 +443,7 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 		dec.KeepSeed = true
 		dec.SeedRatio = cfg.Seed.PrivateMaxRatio
 		dec.SeedMinutes = cfg.Seed.PrivateMaxMinutes
+		dec.DownloadAll = cfg.Seed.PrivateDownloadAll
 	}
 	// Seeding needs persisted pieces; if we landed in RAM, re-add on disk. Only
 	// metadata has been fetched so far, so re-adding is cheap.
@@ -483,7 +487,7 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 		t: t, hash: hash, link: link, mode: mode,
 		addedAt: time.Now(), lastSampleT: time.Now(),
 		keepSeed: dec.KeepSeed, sRatio: dec.SeedRatio, sMinutes: dec.SeedMinutes,
-		private: isPrivate,
+		downloadAll: dec.DownloadAll, private: isPrivate,
 	}
 	// Carry forward persisted ratio accounting so restarts don't reset progress
 	// toward the seed target (SPEC §8).
@@ -491,6 +495,11 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 		m.baseUp, m.baseDown = rec.BytesUp, rec.BytesDown
 		if rec.SeedStartedAt > 0 {
 			m.seedStartedAt = time.Unix(rec.SeedStartedAt, 0)
+		}
+		// A torrent sharing only what was played counts its time from the last
+		// playback, which must survive a restart.
+		if m.keepSeed && !m.downloadAll && rec.LastPlayedAt > 0 {
+			m.played = time.Unix(rec.LastPlayedAt, 0)
 		}
 	}
 
@@ -677,8 +686,8 @@ func (e *Engine) infoOf(m *managed) *Info {
 		clients = append(clients, c)
 	}
 	elapsed := 0
-	if !m.seedStartedAt.IsZero() {
-		elapsed = int(time.Since(m.seedStartedAt).Minutes())
+	if start := m.seedClockLocked(); !start.IsZero() {
+		elapsed = int(time.Since(start).Minutes())
 	}
 	m.mu.Unlock()
 
@@ -694,6 +703,19 @@ func (e *Engine) infoOf(m *managed) *Info {
 		SeedTargetRatio: m.sRatio, SeedTargetMinutes: m.sMinutes, SeedElapsedMin: elapsed,
 		Clients: clients, Peers: peersOf(m.t), Trackers: trackerHosts(m.t),
 	}
+}
+
+// seedClockLocked is when the seed time target started counting: when the
+// whole content was downloaded, or, for a torrent sharing only what was played,
+// the last playback (its add time if it was never played). Caller holds m.mu.
+func (m *managed) seedClockLocked() time.Time {
+	if m.downloadAll {
+		return m.seedStartedAt
+	}
+	if !m.played.IsZero() {
+		return m.played
+	}
+	return m.addedAt
 }
 
 // peersOf snapshots the currently connected peers for the sources view.

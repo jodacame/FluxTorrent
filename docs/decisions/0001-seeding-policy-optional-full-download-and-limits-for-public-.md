@@ -49,8 +49,12 @@ Separate the two questions and reuse one seeding mechanism for every path:
    - New global setting for private torrents: `seed.privateDownloadAll`
      ("Download complete to share"), default **on** (today's behaviour).
      Off: the torrent seeds only the pieces it already has.
-   - `keepSeed` rules get an optional `downloadAll` field: unset inherits the
-     global value; true/false overrides it per source.
+   - `keepSeed` rules get an optional `downloadAll` field: unset means on
+     (today's `keepSeed` behaviour); false shares only what was downloaded.
+     A rule decides per source, the global switch covers private torrents
+     that no rule matches.
+   - A torrent that does not download everything counts its seed time from
+     the last playback (it never completes); the last playback is persisted.
 2. **Share back gets limits.** `seed.maxRatio` / `seed.maxMinutes` (already in
    the config, used today only as `keepSeed` defaults) also bound Share back,
    with time counted from the **last playback**. 0 keeps today's behaviour

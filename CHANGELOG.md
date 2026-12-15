@@ -9,6 +9,13 @@ change in behaviour until you turn something on.
 
 ## [Unreleased]
 
+### Added
+
+- **Download complete to share** (Settings → Sharing → Private torrents, on by
+  default) and the same switch on `keepSeed` rules. Off, a seeding torrent
+  shares only what was already downloaded instead of fetching the rest when
+  you stop watching, and its seed time counts from the last playback.
+
 ## [0.4.1] - 2026-12-10
 
 ### Fixed

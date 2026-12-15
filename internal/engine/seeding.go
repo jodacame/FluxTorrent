@@ -17,6 +17,8 @@ import (
 	"context"
 	"log"
 	"time"
+
+	"github.com/jodacame/fluxtorrent/internal/config"
 )
 
 const seedTickInterval = 20 * time.Second
@@ -95,7 +97,8 @@ func (e *Engine) enforceSeeding() {
 		// Complete the whole file for seeding ONLY while idle (no active stream).
 		// During playback the reader must keep sequential, playhead-focused
 		// priority so the player's buffer fills fast (DownloadAll would starve it).
-		if m.readers == 0 && !m.downloadAllSet {
+		// Unless the torrent shares only what was played (decision 0001).
+		if m.downloadAll && m.readers == 0 && !m.downloadAllSet {
 			m.t.DownloadAll()
 			m.downloadAllSet = true
 		}
@@ -110,6 +113,9 @@ func (e *Engine) enforceSeeding() {
 			ratio = float64(totalUp) / float64(totalDown)
 		}
 		seedStarted := m.seedStartedAt
+		clock := m.seedClockLocked()
+		// A partial seeder never completes: its time counts from the last play.
+		clockRunning := complete || !m.downloadAll
 		sRatio, sMinutes := m.sRatio, m.sMinutes
 		readers := m.readers
 		m.mu.Unlock()
@@ -121,7 +127,7 @@ func (e *Engine) enforceSeeding() {
 		if sRatio > 0 && ratio >= sRatio {
 			met = true
 		}
-		if sMinutes > 0 && complete && time.Since(seedStarted) >= time.Duration(sMinutes)*time.Minute {
+		if sMinutes > 0 && clockRunning && time.Since(clock) >= time.Duration(sMinutes)*time.Minute {
 			met = true
 		}
 		// Don't cut off an active viewer; act once the target is met and idle.
@@ -137,6 +143,15 @@ func (e *Engine) enforceSeeding() {
 				_ = e.Drop(m.hash)
 			}
 		}
+	}
+}
+
+// notePlayed persists the end of a playback: a torrent sharing only what was
+// played counts its seed time from it, across restarts.
+func (e *Engine) notePlayed(hash string) {
+	now := time.Now().Unix()
+	if _, err := e.store.UpdateTorrent(hash, func(r *config.TorrentRecord) { r.LastPlayedAt = now }); err != nil {
+		log.Printf("record last playback of %s: %v", shortHash(hash), err)
 	}
 }
 

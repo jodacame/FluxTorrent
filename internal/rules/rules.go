@@ -16,6 +16,8 @@ type Decision struct {
 	KeepSeed    bool
 	SeedRatio   float64
 	SeedMinutes int
+	// DownloadAll: a keepSeed torrent downloads the whole content to seed it.
+	DownloadAll bool
 	Prefer      bool
 	MaxConns    int // per-torrent connection cap override (0 = inherit)
 }
@@ -50,9 +52,13 @@ func Evaluate(list []config.Rule, s Subject, global config.Seed) Decision {
 			d.ForceMode = "disk" // seeding requires persisted pieces
 			d.SeedRatio = global.MaxRatio
 			d.SeedMinutes = global.MaxMinutes
+			d.DownloadAll = true
 			if r.Seed != nil {
 				d.SeedRatio = r.Seed.MaxRatio
 				d.SeedMinutes = r.Seed.MaxMinutes
+				if r.Seed.DownloadAll != nil {
+					d.DownloadAll = *r.Seed.DownloadAll
+				}
 			}
 		}
 		d.MaxConns = r.MaxConns // per-torrent override, applies alongside any action
