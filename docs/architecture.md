@@ -5,7 +5,7 @@ title: Architecture
 status: active
 summary: One Go process: anacrolix torrent engine façade, bbolt settings store and an HTTP layer with native, compat and UI routes.
 owner: jodacame
-updated: 2026-12-10
+updated: 2026-12-15
 scope: whole project
 paths: cmd/**, internal/**, embed.go, web/src/**
 tags: architecture, go, http
@@ -33,6 +33,13 @@ returns within the delay cancels the release and keeps the cache and peers. Expl
 deletes are not delayed; the disk clean-up of a dropped session still runs when its delay ends. The
 release commits under the per-hash lock, so a reader arriving at that moment lands on a fresh
 session, never on the dropped one.
+
+A torrent that keeps sharing after playback (a `keepSeed` rule, a private torrent, or Share back
+in disk mode) is persisted with an explicit `seeding` flag and resumed on start. Whether it
+downloads the rest of the content is a choice (`downloadAll`); one that does not counts its seed
+time from the end of the last playback. Share back stays evictable by the active-torrent limit
+and the disconnect timeout, and a client drop ends it. Every disposal goes through `retire()`
+(decision 0001).
 
 ## Layers and modules
 
