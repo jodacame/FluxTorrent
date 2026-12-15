@@ -21,14 +21,7 @@ services:
       - FT_AUTH_PASSWORD=        # set to require a UI login (empty = open)
       - FT_API_TOKEN=            # optional bearer token for machine clients
     restart: unless-stopped
-    # /api/health stays reachable without credentials even when FT_AUTH_PASSWORD
-    # is set, so this keeps working on a locked-down instance.
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:${FT_LISTEN_PORT:-7001}/api/health || exit 1"]
-      interval: 30s
-      timeout: 5s
-      start_period: 10s
-      retries: 3
+    # The image has a built-in healthcheck on /api/health (see Dockerfile).
     # ultra-light service: small image, low idle RAM, restarts cleanly.
     # In RAM mode budget ~1.5x FT_CACHE_SIZE_MB: the cap covers piece payload
     # only, while pieces in flight and per-peer buffers add on top. FluxTorrent
