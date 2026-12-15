@@ -425,9 +425,20 @@ func (s *Server) getSettingsEnv(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"locked": config.EnvLocks()})
 }
 
+// decodeSettings reads a settings body onto the current settings, so a client
+// that does not know a newer field (an older UI, a script) keeps its value
+// instead of zeroing it.
+func decodeSettings(body io.Reader, cur config.Settings) (config.Settings, error) {
+	// cur shares its slices with the live settings: decode into a private copy
+	// so a body never writes into them.
+	cur.Trackers.List = append([]string(nil), cur.Trackers.List...)
+	err := json.NewDecoder(body).Decode(&cur)
+	return cur, err
+}
+
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
-	var cfg config.Settings
-	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+	cfg, err := decodeSettings(r.Body, s.store.Get())
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid settings body")
 		return
 	}

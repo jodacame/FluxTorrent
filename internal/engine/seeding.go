@@ -171,6 +171,15 @@ func (e *Engine) startShareBack(m *managed) {
 	if err != nil {
 		log.Printf("share back %s: %v", shortHash(m.hash), err)
 	}
+	// A drop that raced this write already cleared the record (endShareBack
+	// runs after the drop is marked): clear it again so a restart does not
+	// bring back what the client dropped.
+	m.mu.Lock()
+	dropped := m.dropped
+	m.mu.Unlock()
+	if dropped {
+		e.endShareBack(m)
+	}
 }
 
 // endShareBack forgets that a dropped torrent was sharing by Share back, so a
@@ -190,32 +199,31 @@ func (e *Engine) endShareBack(m *managed) {
 
 // notePlayed persists the end of a playback: a torrent sharing only what was
 // played counts its seed time from it, across restarts.
-func (e *Engine) notePlayed(hash string) {
-	now := time.Now().Unix()
-	if _, err := e.store.UpdateTorrent(hash, func(r *config.TorrentRecord) { r.LastPlayedAt = now }); err != nil {
+func (e *Engine) notePlayed(hash string, at time.Time) {
+	if _, err := e.store.UpdateTorrent(hash, func(r *config.TorrentRecord) { r.LastPlayedAt = at.Unix() }); err != nil {
 		log.Printf("record last playback of %s: %v", shortHash(hash), err)
 	}
 }
 
 // updateSeedRecord persists the running ratio accounting for a torrent.
 func (e *Engine) updateSeedRecord(hash string, up, down int64, started time.Time) {
-	rec, ok := e.store.GetTorrent(hash)
-	if !ok {
-		return
+	_, err := e.store.UpdateTorrent(hash, func(r *config.TorrentRecord) {
+		r.BytesUp, r.BytesDown, r.SeedStartedAt = up, down, rec0(started)
+	})
+	if err != nil {
+		log.Printf("seed accounting of %s: %v", shortHash(hash), err)
 	}
-	rec.BytesUp, rec.BytesDown, rec.SeedStartedAt = up, down, rec0(started)
-	_ = e.store.SaveTorrent(rec)
 }
 
 // clearKeepSeed removes the seed target so a restart won't resume seeding it.
 func (e *Engine) clearKeepSeed(hash string) {
-	rec, ok := e.store.GetTorrent(hash)
-	if !ok {
-		return
+	_, err := e.store.UpdateTorrent(hash, func(r *config.TorrentRecord) {
+		r.SeedUntilRatio, r.SeedUntilMinutes = 0, 0
+		r.Seeding, r.ShareBack = false, false
+	})
+	if err != nil {
+		log.Printf("end seeding of %s: %v", shortHash(hash), err)
 	}
-	rec.SeedUntilRatio, rec.SeedUntilMinutes = 0, 0
-	rec.Seeding, rec.ShareBack = false, false
-	_ = e.store.SaveTorrent(rec)
 }
 
 // ResumeKeepSeed re-adds persisted keepSeed torrents on startup so sharing

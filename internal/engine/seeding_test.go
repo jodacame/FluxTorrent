@@ -38,7 +38,12 @@ func TestKeepSeedWithoutDownloadAllFetchesNothingMore(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		s.eng.enforceSeeding()
 	}
-	time.Sleep(time.Second) // a download, if started, would be well under way
+	m.mu.Lock()
+	asked := m.downloadAllSet
+	m.mu.Unlock()
+	if asked {
+		t.Fatal("the enforcer asked for the whole content with downloadAll off")
+	}
 	if got := m.t.BytesCompleted(); got != 0 {
 		t.Fatalf("downloaded %d bytes while idle with downloadAll off", got)
 	}
@@ -205,5 +210,32 @@ func TestDroppedShareBackIsNotResumed(t *testing.T) {
 	s.restart(t)
 	if s.active() {
 		t.Fatal("a dropped Share back torrent came back after a restart")
+	}
+}
+
+// The Share back time counts from the END of the playback: a film longer than
+// the limit must not be retired the moment it is closed.
+func TestShareBackClockStartsWhenPlaybackEnds(t *testing.T) {
+	s := newSeeded(t, shareBack(0, 60))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	sr, err := s.eng.OpenStream(ctx, s.hash, 0, 0, StreamClient{Addr: "test"})
+	if err != nil {
+		t.Fatalf("open stream: %v", err)
+	}
+	m := s.managed(t, s.hash)
+	m.mu.Lock()
+	m.played = time.Now().Add(-2 * time.Hour) // a two-hour film, opened long ago
+	m.mu.Unlock()
+	_ = sr.Close()
+
+	eventually(t, 5*time.Second, "share back started", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.shareBack
+	})
+	s.eng.enforceSeeding()
+	if !s.active() {
+		t.Fatal("retired right after a playback longer than the 60 min limit")
 	}
 }
