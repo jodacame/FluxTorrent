@@ -166,6 +166,16 @@ export function SharingSection({ s, set }: SectionProps) {
       <SettingsCard title={t("card.general")}>
         <SwitchField label={t("settings.seedEnabled")} help={t("settings.seedEnabledHelp")}
           value={s.seed.enabled} onChange={(enabled) => seed({ enabled })} />
+        {s.seed.enabled && (
+          <>
+            <NumberField label={t("settings.shareRatio")} help={t("settings.shareRatioHelp")} unit={t("unit.ratio")}
+              step={0.1} zeroLabel={t("settings.unlimited")} value={s.seed.maxRatio}
+              onChange={(maxRatio) => seed({ maxRatio })} />
+            <NumberField label={t("settings.shareDays")} help={t("settings.shareDaysHelp")} unit={t("unit.days")}
+              zeroLabel={t("settings.unlimited")} value={Math.round(s.seed.maxMinutes / 1440)}
+              onChange={(d) => seed({ maxMinutes: Math.round(d) * 1440 })} />
+          </>
+        )}
         <SwitchField label={t("settings.dropAfter")} help={t("settings.dropAfterHelp")}
           value={s.seed.dropAfterPlayback} onChange={(dropAfterPlayback) => seed({ dropAfterPlayback })} />
       </SettingsCard>

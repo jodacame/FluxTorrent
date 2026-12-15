@@ -15,6 +15,19 @@ change in behaviour until you turn something on.
   default) and the same switch on `keepSeed` rules. Off, a seeding torrent
   shares only what was already downloaded instead of fetching the rest when
   you stop watching, and its seed time counts from the last playback.
+- **Share back limits**: "Share until ratio" and "Share for (days)" under
+  Share back. Time counts from the last playback; 0 keeps today's behaviour
+  (no end). Share back now continues after a restart.
+
+### Fixed
+
+- A torrent dropped by the max active torrents limit left its files on disk
+  with nothing to delete them; it now gets the normal clean-up (safety window
+  for public torrents, immediate delete for private ones).
+- A seeding torrent with unlimited ratio and time (0 and 0) was not resumed
+  after a restart.
+- The disconnect timeout help said seeding torrents were excluded; it now says
+  which ones are.
 
 ## [0.4.1] - 2026-12-10
 

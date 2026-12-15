@@ -193,6 +193,13 @@ type TorrentRecord struct {
 	// grace window elapses (unix seconds; 0 = not pending). Re-adding the torrent
 	// clears it (the returning viewer resumes from the retained files).
 	PendingDeleteAt int64 `json:"pendingDeleteAt"`
+	// Seeding marks a torrent that keeps sharing after playback (keepSeed
+	// rule, private auto-seed or Share back): it is resumed on start whatever
+	// its targets, including unlimited ones. Older records rely on the targets.
+	Seeding bool `json:"seeding,omitempty"`
+	// ShareBack marks a torrent shared by Settings -> Sharing -> Share back
+	// rather than by a rule or the private auto-seed (decision 0001).
+	ShareBack bool `json:"shareBack,omitempty"`
 }
 
 // Store is the bbolt-backed config + state store. Safe for concurrent use.

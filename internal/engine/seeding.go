@@ -57,7 +57,7 @@ func (e *Engine) reapIdle() {
 		if last.IsZero() {
 			last = m.addedAt
 		}
-		idle := m.readers == 0 && !m.keepSeed && last.Before(cutoff)
+		idle := m.readers == 0 && (!m.keepSeed || m.shareBack) && last.Before(cutoff)
 		it := idleT{hash: h, disk: m.mode == "disk", private: m.private}
 		m.mu.Unlock()
 		if idle {
@@ -146,6 +146,48 @@ func (e *Engine) enforceSeeding() {
 	}
 }
 
+// startShareBack turns a torrent nobody watches any more into a Share back
+// seeder (Settings -> Sharing -> Share back, disk mode): it keeps sharing what
+// it has, never downloads the rest, until the ratio or the time since the last
+// playback is reached (decision 0001). It starts when the last stream closes,
+// so a client's explicit drop right after no longer ends the sharing.
+func (e *Engine) startShareBack(m *managed) {
+	cfg := e.store.Get()
+	if !cfg.Seed.Enabled {
+		return
+	}
+	m.mu.Lock()
+	if m.keepSeed || m.mode != "disk" || m.dropped || m.releasing {
+		m.mu.Unlock()
+		return
+	}
+	m.keepSeed, m.shareBack, m.downloadAll = true, true, false
+	m.sRatio, m.sMinutes = cfg.Seed.MaxRatio, cfg.Seed.MaxMinutes
+	m.mu.Unlock()
+	_, err := e.store.UpdateTorrent(m.hash, func(r *config.TorrentRecord) {
+		r.Seeding, r.ShareBack = true, true
+		r.SeedUntilRatio, r.SeedUntilMinutes = cfg.Seed.MaxRatio, cfg.Seed.MaxMinutes
+	})
+	if err != nil {
+		log.Printf("share back %s: %v", shortHash(m.hash), err)
+	}
+}
+
+// endShareBack forgets that a dropped torrent was sharing by Share back, so a
+// restart does not bring it back. Close keeps it: that is a restart.
+func (e *Engine) endShareBack(m *managed) {
+	m.mu.Lock()
+	sb := m.shareBack
+	m.mu.Unlock()
+	if !sb {
+		return
+	}
+	_, err := e.store.UpdateTorrent(m.hash, func(r *config.TorrentRecord) { r.Seeding, r.ShareBack = false, false })
+	if err != nil {
+		log.Printf("end share back %s: %v", shortHash(m.hash), err)
+	}
+}
+
 // notePlayed persists the end of a playback: a torrent sharing only what was
 // played counts its seed time from it, across restarts.
 func (e *Engine) notePlayed(hash string) {
@@ -172,6 +214,7 @@ func (e *Engine) clearKeepSeed(hash string) {
 		return
 	}
 	rec.SeedUntilRatio, rec.SeedUntilMinutes = 0, 0
+	rec.Seeding, rec.ShareBack = false, false
 	_ = e.store.SaveTorrent(rec)
 }
 
@@ -179,9 +222,20 @@ func (e *Engine) clearKeepSeed(hash string) {
 // continues across restarts. Their disk data is re-verified and seeded.
 func (e *Engine) ResumeKeepSeed(ctx context.Context) {
 	recs, _ := e.store.Torrents()
+	shareBackOn := e.store.Get().Seed.Enabled
 	for _, r := range recs {
-		if r.SeedUntilRatio <= 0 && r.SeedUntilMinutes <= 0 {
-			continue // not a keepSeed torrent
+		// Records written before the Seeding flag carry only their targets.
+		if !r.Seeding && r.SeedUntilRatio <= 0 && r.SeedUntilMinutes <= 0 {
+			continue // not seeding
+		}
+		if r.PendingDeleteAt > 0 {
+			continue // on its way out
+		}
+		if r.ShareBack && !shareBackOn {
+			// Share back was turned off meanwhile: stop, and clean up as a
+			// normal release would.
+			e.markPendingDelete(r.Hash)
+			continue
 		}
 		actx, cancel := context.WithTimeout(ctx, 120*time.Second)
 		if _, err := e.Add(actx, r.Link); err != nil {

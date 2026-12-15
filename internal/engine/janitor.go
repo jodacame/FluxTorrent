@@ -60,6 +60,8 @@ func (e *Engine) markPendingDelete(hash string) {
 		return
 	}
 	rec.PendingDeleteAt = time.Now().Add(grace).Unix()
+	// Content on its way out is not resumed for seeding after a restart.
+	rec.Seeding, rec.ShareBack = false, false
 	if rec.LastPlayedAt == 0 {
 		rec.LastPlayedAt = time.Now().Unix()
 	}

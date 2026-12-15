@@ -79,6 +79,9 @@ Most torrent streamers treat private trackers as an afterthought. FluxTorrent is
   (some trackers may need the full download to reach their ratio).
 - **No leaks** — private torrents never use DHT/PEX/LSD (enforced by the protocol), and you can
   **force header encryption** to get past torrent-blocking ISPs.
+- **Share back** (Settings → Sharing, disk mode) keeps any torrent sharing what you already
+  downloaded after you stop watching, without downloading more, until its **ratio** or the
+  **days since you last watched it** are reached (0 = no limit). It continues after a restart.
 - **Per-source rules** can fine-tune any source further (seed targets, storage mode, connection
   caps), useful when a private tracker has specific requirements.
 

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -64,5 +65,145 @@ func TestPartialSeedTimeCountsFromLastPlayback(t *testing.T) {
 	s.eng.enforceSeeding()
 	if s.active() {
 		t.Fatal("still sharing 61 min after the last playback with a 60 min target")
+	}
+}
+
+// shareBack is the Settings -> Sharing -> Share back setup in disk mode.
+func shareBack(maxRatio float64, maxMinutes int) func(*config.Settings) {
+	return func(c *config.Settings) {
+		c.Cache.Mode = "disk"
+		c.ReleaseDelaySec = 0
+		c.Disk.DeleteAfterPlayback = true
+		c.Seed.Enabled, c.Seed.MaxRatio, c.Seed.MaxMinutes = true, maxRatio, maxMinutes
+	}
+}
+
+// restart closes the engine and starts a new one on the same store, as a
+// process restart does, resuming what was seeding.
+func (s *seeded) restart(t *testing.T) {
+	t.Helper()
+	s.eng.Close()
+	eng, err := New(s.eng.store)
+	if err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	t.Cleanup(eng.Close)
+	s.eng = eng
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	eng.ResumeKeepSeed(ctx)
+}
+
+// When playback ends, Share back keeps the torrent sharing what it has, with
+// the configured limits, and records it so a restart resumes it.
+func TestShareBackStartsWhenPlaybackEnds(t *testing.T) {
+	s := newSeeded(t, shareBack(0, 60))
+	s.play(t)
+	eventually(t, 5*time.Second, "share back recorded", func() bool {
+		rec, ok := s.eng.store.GetTorrent(s.hash)
+		return ok && rec.Seeding && rec.ShareBack && rec.LastPlayedAt > 0
+	})
+	m := s.managed(t, s.hash)
+	m.mu.Lock()
+	keep, sb, all, mins := m.keepSeed, m.shareBack, m.downloadAll, m.sMinutes
+	m.mu.Unlock()
+	if !keep || !sb || all || mins != 60 {
+		t.Fatalf("keepSeed=%v shareBack=%v downloadAll=%v minutes=%d", keep, sb, all, mins)
+	}
+}
+
+// Share back ends once the time since the last playback is reached, and the
+// files then follow the normal grace window instead of seeding again.
+func TestShareBackEndsAfterTheTimeSinceLastPlayback(t *testing.T) {
+	s := newSeeded(t, shareBack(0, 60))
+	s.play(t)
+	m := s.managed(t, s.hash)
+	eventually(t, 5*time.Second, "share back started", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.shareBack
+	})
+	m.mu.Lock()
+	m.played = time.Now().Add(-61 * time.Minute)
+	m.mu.Unlock()
+	s.eng.enforceSeeding()
+	if s.active() {
+		t.Fatal("still sharing 61 min after the last playback with a 60 min limit")
+	}
+	rec, _ := s.eng.store.GetTorrent(s.hash)
+	if rec.PendingDeleteAt == 0 || rec.Seeding || rec.ShareBack {
+		t.Fatalf("record after the end: %+v", rec)
+	}
+}
+
+// Share back survives a restart, with its clock still counting from the last
+// playback before it.
+func TestShareBackResumesAfterARestart(t *testing.T) {
+	s := newSeeded(t, shareBack(0, 0))
+	s.play(t)
+	eventually(t, 5*time.Second, "share back recorded", func() bool {
+		rec, ok := s.eng.store.GetTorrent(s.hash)
+		return ok && rec.ShareBack
+	})
+	rec, _ := s.eng.store.GetTorrent(s.hash)
+	s.restart(t)
+	m := s.managed(t, s.hash)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.shareBack || m.downloadAll || m.played.Unix() != rec.LastPlayedAt {
+		t.Fatalf("resumed shareBack=%v downloadAll=%v played=%d want %d", m.shareBack, m.downloadAll, m.played.Unix(), rec.LastPlayedAt)
+	}
+}
+
+// A keepSeed torrent with unlimited targets (0/0) is resumed after a restart;
+// it used to be mistaken for a torrent that does not seed.
+func TestUnlimitedKeepSeedResumesAfterARestart(t *testing.T) {
+	s := newKeepSeed(t, &config.SeedTarget{})
+	s.restart(t)
+	if !s.active() {
+		t.Fatal("an unlimited keepSeed torrent was not resumed after a restart")
+	}
+}
+
+// A torrent dropped by the active-torrent limit in disk mode gets the normal
+// clean-up (grace window) instead of staying on disk with nothing to delete it.
+func TestActiveLimitEvictionSchedulesDiskCleanup(t *testing.T) {
+	s := newSeeded(t, func(c *config.Settings) {
+		c.Cache.Mode = "disk"
+		c.Disk.DeleteAfterPlayback = true
+		c.Limits.MaxActiveTorrents = 1
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := s.eng.Add(ctx, serveTorrent(t)); err != nil {
+		t.Fatalf("add a second torrent: %v", err)
+	}
+	if s.active() {
+		t.Fatal("the oldest idle torrent was not evicted")
+	}
+	eventually(t, 5*time.Second, "evicted torrent scheduled for deletion", func() bool {
+		rec, ok := s.eng.store.GetTorrent(s.hash)
+		return ok && rec.PendingDeleteAt > 0
+	})
+}
+
+// Share back is the owner's choice, not a tracker obligation: a client drop
+// ends it for good, so a restart does not bring the torrent back.
+func TestDroppedShareBackIsNotResumed(t *testing.T) {
+	s := newSeeded(t, shareBack(0, 0))
+	s.play(t)
+	eventually(t, 5*time.Second, "share back started", func() bool {
+		info, ok := s.eng.Get(s.hash)
+		return ok && info.ShareBack && info.KeepSeed
+	})
+	if err := s.eng.Drop(s.hash); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := s.eng.store.GetTorrent(s.hash); rec.Seeding || rec.ShareBack {
+		t.Fatalf("record still sharing after a drop: %+v", rec)
+	}
+	s.restart(t)
+	if s.active() {
+		t.Fatal("a dropped Share back torrent came back after a restart")
 	}
 }
