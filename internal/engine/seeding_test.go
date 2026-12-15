@@ -195,7 +195,16 @@ func TestActiveLimitEvictionSchedulesDiskCleanup(t *testing.T) {
 // Share back is the owner's choice, not a tracker obligation: a client drop
 // ends it for good, so a restart does not bring the torrent back.
 func TestDroppedShareBackIsNotResumed(t *testing.T) {
-	s := newSeeded(t, shareBack(0, 0))
+	for _, c := range []struct {
+		name    string
+		minutes int
+	}{{"no limit", 0}, {"with a time limit", 60}} {
+		t.Run(c.name, func(t *testing.T) { testDroppedShareBackIsNotResumed(t, c.minutes) })
+	}
+}
+
+func testDroppedShareBackIsNotResumed(t *testing.T, minutes int) {
+	s := newSeeded(t, shareBack(0, minutes))
 	s.play(t)
 	eventually(t, 5*time.Second, "share back started", func() bool {
 		info, ok := s.eng.Get(s.hash)

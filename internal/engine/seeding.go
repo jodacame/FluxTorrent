@@ -191,7 +191,11 @@ func (e *Engine) endShareBack(m *managed) {
 	if !sb {
 		return
 	}
-	_, err := e.store.UpdateTorrent(m.hash, func(r *config.TorrentRecord) { r.Seeding, r.ShareBack = false, false })
+	// The targets go too: records from before the Seeding flag resume by them.
+	_, err := e.store.UpdateTorrent(m.hash, func(r *config.TorrentRecord) {
+		r.Seeding, r.ShareBack = false, false
+		r.SeedUntilRatio, r.SeedUntilMinutes = 0, 0
+	})
 	if err != nil {
 		log.Printf("end share back %s: %v", shortHash(m.hash), err)
 	}
