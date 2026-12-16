@@ -38,3 +38,21 @@ func TestPrivateDownloadAllDefaultsOnForOldSettings(t *testing.T) {
 		t.Fatal("privateDownloadAll is off for settings saved without it, want on")
 	}
 }
+
+// The settings JSON always carries countSeeding, also when off: a client that
+// saved its settings and sends them back must be able to switch it off.
+func TestSettingsJSONAlwaysCarriesCountSeeding(t *testing.T) {
+	raw, err := json.Marshal(Defaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Limits map[string]any `json:"limits"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := got.Limits["countSeeding"]; !ok || v != false {
+		t.Fatalf("limits.countSeeding = %v (present %v), want false", v, ok)
+	}
+}

@@ -76,7 +76,7 @@ type Limits struct {
 	// CountSeeding makes torrents that only seed count toward
 	// MaxActiveTorrents. Off (default), the limit is for playback only
 	// (decision 0001).
-	CountSeeding bool `json:"countSeeding,omitempty"`
+	CountSeeding bool `json:"countSeeding"`
 }
 
 // Compressed-release handling (SPEC §6.5).
