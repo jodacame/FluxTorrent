@@ -52,6 +52,25 @@ func TestEvaluate(t *testing.T) {
 		}
 	})
 
+	t.Run("keepSeed downloads everything unless the rule says not to", func(t *testing.T) {
+		no := false
+		cases := []struct {
+			name string
+			seed *config.SeedTarget
+			want bool
+		}{
+			{"no seed target", nil, true},
+			{"target without the field (old rules)", &config.SeedTarget{MaxRatio: 2}, true},
+			{"explicit false", &config.SeedTarget{MaxRatio: 2, DownloadAll: &no}, false},
+		}
+		for _, c := range cases {
+			d := Evaluate([]config.Rule{mkRule("tracker", "equals", "T", "keepSeed", c.seed)}, Subject{Tracker: "T"}, global)
+			if d.DownloadAll != c.want {
+				t.Errorf("%s: DownloadAll = %v, want %v", c.name, d.DownloadAll, c.want)
+			}
+		}
+	})
+
 	t.Run("first match wins", func(t *testing.T) {
 		d := Evaluate([]config.Rule{
 			mkRule("name", "regex", `(?i)4k`, "forceRam", nil),

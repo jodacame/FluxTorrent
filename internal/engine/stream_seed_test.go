@@ -34,6 +34,12 @@ type seeded struct {
 // settings before the add.
 func newSeeded(t *testing.T, tune func(*config.Settings)) *seeded {
 	t.Helper()
+	return newSeededWithRules(t, nil, tune)
+}
+
+// newSeededWithRules is newSeeded with rules stored before the add.
+func newSeededWithRules(t *testing.T, rules []config.Rule, tune func(*config.Settings)) *seeded {
+	t.Helper()
 	const pieceLen = 32 << 10
 	payload := make([]byte, 5*pieceLen+1234)
 	if _, err := rand.Read(payload); err != nil {
@@ -81,6 +87,11 @@ func newSeeded(t *testing.T, tune func(*config.Settings)) *seeded {
 		cfg := eng.store.Get()
 		tune(&cfg)
 		if err := eng.store.Put(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rules != nil {
+		if err := eng.store.PutRules(rules); err != nil {
 			t.Fatal(err)
 		}
 	}

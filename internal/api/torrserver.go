@@ -175,10 +175,11 @@ var btihRe = regexp.MustCompile(`urn:btih:[0-9a-zA-Z]+`)
 // isSeedProtected reports whether the hash is an active torrent under a seeding
 // obligation — private auto-seed OR a `keepSeed` rule (both set KeepSeed). Such
 // torrents must survive a client drop/remove; the seed enforcer drops them only
-// once their configured ratio/time target is met.
+// once their configured ratio/time target is met. Share back is the owner's
+// choice, not an obligation: a client drop still ends it, as before.
 func (s *Server) isSeedProtected(hash string) bool {
 	info, ok := s.eng.Get(hash)
-	return ok && info.KeepSeed
+	return ok && info.KeepSeed && !info.ShareBack
 }
 
 // GET /stream/{name}?link={hash|magnet}&index={1-based}&play

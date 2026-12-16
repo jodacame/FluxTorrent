@@ -54,17 +54,23 @@ func (e *Engine) retire(hash string, private bool) {
 // markPendingDelete starts the grace window after which the janitor deletes a
 // public torrent's files (a returning viewer rescues them).
 func (e *Engine) markPendingDelete(hash string) {
-	grace := time.Duration(e.store.Get().Disk.GraceMinutes) * time.Minute
-	rec, ok := e.store.GetTorrent(hash)
-	if !ok {
+	graceMin := e.store.Get().Disk.GraceMinutes
+	now := time.Now()
+	found, err := e.store.UpdateTorrent(hash, func(r *config.TorrentRecord) {
+		r.PendingDeleteAt = now.Add(time.Duration(graceMin) * time.Minute).Unix()
+		// Content on its way out is not resumed for seeding after a restart.
+		r.Seeding, r.ShareBack = false, false
+		if r.LastPlayedAt == 0 {
+			r.LastPlayedAt = now.Unix()
+		}
+	})
+	if err != nil {
+		log.Printf("retire %s: %v", shortHash(hash), err)
 		return
 	}
-	rec.PendingDeleteAt = time.Now().Add(grace).Unix()
-	if rec.LastPlayedAt == 0 {
-		rec.LastPlayedAt = time.Now().Unix()
+	if found {
+		log.Printf("retire: %s kept ~%dm before deletion", shortHash(hash), graceMin)
 	}
-	_ = e.store.SaveTorrent(rec)
-	log.Printf("retire: %s kept ~%dm before deletion", shortHash(hash), e.store.Get().Disk.GraceMinutes)
 }
 
 // sweepPending deletes public records whose grace window has elapsed and that

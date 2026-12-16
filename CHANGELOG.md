@@ -9,13 +9,44 @@ change in behaviour until you turn something on.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
 ### Added
 
+- **Download complete to share** (Settings → Sharing → Private torrents, on by
+  default) and the same switch on `keepSeed` rules. Off, a seeding torrent
+  shares only what was already downloaded instead of fetching the rest when
+  you stop watching, and its seed time counts from the last playback.
+- **Share back limits**: "Share until ratio" and "Share for (days)" under
+  Share back. Time counts from the last playback; 0 keeps today's behaviour
+  (no end). Share back now continues after a restart.
+- **Count sharing torrents in the limit** (Settings → Max active torrents, off
+  by default): makes torrents that only share count toward the limit, so one
+  cap covers everything. Share back ones are released after idle torrents for
+  watching; torrents shared by a rule or a private tracker never are.
 - The Docker image has a built-in healthcheck on `/api/health`, so
   `docker run`, compose and tools such as deunhealth see whether the server
   answers. It follows `FT_LISTEN_PORT` and keeps working with a password,
   strict mode and a network allow-list. The shipped `docker-compose.yml` no
   longer defines its own.
+
+### Fixed
+
+- A torrent dropped by the max active torrents limit left its files on disk
+  with nothing to delete them; it now gets the normal clean-up (safety window
+  for public torrents, immediate delete for private ones).
+- A seeding torrent (keepSeed rule, private torrent or Share back) took a
+  place in the max active torrents limit and could push out a torrent you
+  were about to watch. Torrents that only share no longer count.
+- A seeding torrent with unlimited ratio and time (0 and 0) was not resumed
+  after a restart.
+- The disconnect timeout help said seeding torrents were excluded; it now says
+  which ones are.
+- A torrent being added could be released at once when the limit was full of
+  torrents that cannot be released (playing or seeding); the limit is now
+  exceeded and logged instead.
+- Saving settings from a client that does not know a newer option no longer
+  resets that option.
 
 ## [0.4.1] - 2026-12-10
 
@@ -104,6 +135,7 @@ change in behaviour until you turn something on.
 See the [GitHub releases](https://github.com/jodacame/FluxTorrent/releases)
 for v0.3.0 and before.
 
-[Unreleased]: https://github.com/jodacame/FluxTorrent/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/jodacame/FluxTorrent/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/jodacame/FluxTorrent/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/jodacame/FluxTorrent/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/jodacame/FluxTorrent/compare/v0.3.0...v0.4.0

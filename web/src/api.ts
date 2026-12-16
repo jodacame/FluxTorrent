@@ -64,6 +64,7 @@ export interface Settings {
     privateAuto: boolean;
     privateMaxRatio: number;
     privateMaxMinutes: number;
+    privateDownloadAll: boolean;
   };
   net: {
     listenHost: string;
@@ -79,7 +80,7 @@ export interface Settings {
     disconnectTimeoutSec: number;
   };
   trackers: { autoAdd: boolean; list: string[] };
-  limits: { maxActiveTorrents: number };
+  limits: { maxActiveTorrents: number; countSeeding: boolean };
   compressed: { reject: boolean };
   disk: {
     maxGB: number;
@@ -143,7 +144,7 @@ export type RuleAction = "reject" | "prefer" | "forceDisk" | "forceRam" | "keepS
 export interface Rule {
   match: { field: RuleField; op: RuleOp; value: string };
   action: RuleAction;
-  seed?: { maxRatio: number; maxMinutes: number };
+  seed?: { maxRatio: number; maxMinutes: number; downloadAll?: boolean };
   maxConns?: number;
   note: string;
 }

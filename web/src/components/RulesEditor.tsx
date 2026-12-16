@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -156,7 +157,7 @@ function RuleRow({
                 type="number"
                 step="0.1"
                 value={rule.seed?.maxRatio ?? 0}
-                onChange={(e) => onChange({ ...rule, seed: { maxRatio: Number(e.target.value), maxMinutes: rule.seed?.maxMinutes ?? 0 } })}
+                onChange={(e) => onChange({ ...rule, seed: { ...rule.seed, maxRatio: Number(e.target.value), maxMinutes: rule.seed?.maxMinutes ?? 0 } })}
                 className="h-7 w-20"
               />
             </label>
@@ -165,11 +166,18 @@ function RuleRow({
               <Input
                 type="number"
                 value={rule.seed?.maxMinutes ?? 0}
-                onChange={(e) => onChange({ ...rule, seed: { maxRatio: rule.seed?.maxRatio ?? 0, maxMinutes: Number(e.target.value) } })}
+                onChange={(e) => onChange({ ...rule, seed: { ...rule.seed, maxRatio: rule.seed?.maxRatio ?? 0, maxMinutes: Number(e.target.value) } })}
                 className="h-7 w-24"
               />
             </label>
             <span className="text-xs text-muted-foreground">0 = ∞</span>
+            <label className="flex items-center gap-2" title={t("rules.downloadAllHelp")}>
+              <Switch
+                checked={rule.seed?.downloadAll ?? true}
+                onCheckedChange={(downloadAll) => onChange({ ...rule, seed: { maxRatio: rule.seed?.maxRatio ?? 0, maxMinutes: rule.seed?.maxMinutes ?? 0, downloadAll } })}
+              />
+              <span className="text-muted-foreground">{t("rules.downloadAll")}</span>
+            </label>
           </div>
         </>
       )}

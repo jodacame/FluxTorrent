@@ -166,6 +166,16 @@ export function SharingSection({ s, set }: SectionProps) {
       <SettingsCard title={t("card.general")}>
         <SwitchField label={t("settings.seedEnabled")} help={t("settings.seedEnabledHelp")}
           value={s.seed.enabled} onChange={(enabled) => seed({ enabled })} />
+        {s.seed.enabled && (
+          <>
+            <NumberField label={t("settings.shareRatio")} help={t("settings.shareRatioHelp")} unit={t("unit.ratio")}
+              step={0.1} zeroLabel={t("settings.unlimited")} value={s.seed.maxRatio}
+              onChange={(maxRatio) => seed({ maxRatio })} />
+            <NumberField label={t("settings.shareDays")} help={t("settings.shareDaysHelp")} unit={t("unit.days")}
+              zeroLabel={t("settings.unlimited")} value={Math.round(s.seed.maxMinutes / 1440)}
+              onChange={(d) => seed({ maxMinutes: Math.round(d) * 1440 })} />
+          </>
+        )}
         <SwitchField label={t("settings.dropAfter")} help={t("settings.dropAfterHelp")}
           value={s.seed.dropAfterPlayback} onChange={(dropAfterPlayback) => seed({ dropAfterPlayback })} />
       </SettingsCard>
@@ -181,6 +191,8 @@ export function SharingSection({ s, set }: SectionProps) {
             <NumberField label={t("settings.privateHours")} help={t("settings.privateHoursHelp")} unit={t("unit.hours")}
               zeroLabel={t("settings.unlimited")} value={Math.round(s.seed.privateMaxMinutes / 60)}
               onChange={(h) => seed({ privateMaxMinutes: Math.round(h) * 60 })} />
+            <SwitchField label={t("settings.privateDownloadAll")} help={t("settings.privateDownloadAllHelp")}
+              value={s.seed.privateDownloadAll} onChange={(privateDownloadAll) => seed({ privateDownloadAll })} />
           </>
         )}
       </SettingsCard>
@@ -199,7 +211,9 @@ export function PlaybackSection({ s, set }: SectionProps) {
           zeroLabel={t("settings.releaseAtOnce")}
           value={s.releaseDelaySec} onChange={(releaseDelaySec) => set({ ...s, releaseDelaySec })} />
         <NumberField label={t("settings.maxActive")} help={t("settings.maxActiveHelp")} min={1}
-          value={s.limits.maxActiveTorrents} onChange={(maxActiveTorrents) => set({ ...s, limits: { maxActiveTorrents } })} />
+          value={s.limits.maxActiveTorrents} onChange={(maxActiveTorrents) => set({ ...s, limits: { ...s.limits, maxActiveTorrents } })} />
+        <SwitchField label={t("settings.countSeeding")} help={t("settings.countSeedingHelp")}
+          value={s.limits.countSeeding} onChange={(countSeeding) => set({ ...s, limits: { ...s.limits, countSeeding } })} />
       </SettingsCard>
 
       <SettingsCard title={t("card.releases")}>

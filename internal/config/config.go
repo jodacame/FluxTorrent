@@ -34,6 +34,10 @@ type Seed struct {
 	PrivateAuto       bool    `json:"privateAuto"`
 	PrivateMaxRatio   float64 `json:"privateMaxRatio"`
 	PrivateMaxMinutes int     `json:"privateMaxMinutes"`
+	// PrivateDownloadAll makes an auto-seeded private torrent download the
+	// whole content once idle, so it can be shared and watched later. Off, it
+	// shares only the pieces it already has (decision 0001).
+	PrivateDownloadAll bool `json:"privateDownloadAll"`
 }
 
 // Net settings (SPEC §6.3). The lower block is "advanced" — sensible defaults,
@@ -69,6 +73,10 @@ type Trackers struct {
 // Limits settings (SPEC §6.3).
 type Limits struct {
 	MaxActiveTorrents int `json:"maxActiveTorrents"`
+	// CountSeeding makes torrents that only seed count toward
+	// MaxActiveTorrents. Off (default), the limit is for playback only
+	// (decision 0001).
+	CountSeeding bool `json:"countSeeding"`
 }
 
 // Compressed-release handling (SPEC §6.5).
@@ -107,6 +115,9 @@ type Settings struct {
 type SeedTarget struct {
 	MaxRatio   float64 `json:"maxRatio"`
 	MaxMinutes int     `json:"maxMinutes"`
+	// DownloadAll: nil or true downloads the whole content to seed it (the
+	// keepSeed default); false shares only the pieces already downloaded.
+	DownloadAll *bool `json:"downloadAll,omitempty"`
 }
 
 // Rule is a single match→action entry (SPEC §6.4).
@@ -149,7 +160,7 @@ const (
 func Defaults() Settings {
 	return Settings{
 		Cache:             Cache{Mode: "ram", SizeMB: 1024, Path: "/downloads", ReadaheadMB: 64},
-		Seed:              Seed{Enabled: false, DropAfterPlayback: true, MaxRatio: 0, MaxMinutes: 0, PrivateAuto: true, PrivateMaxRatio: 1.0, PrivateMaxMinutes: 4320},
+		Seed:              Seed{Enabled: false, DropAfterPlayback: true, MaxRatio: 0, MaxMinutes: 0, PrivateAuto: true, PrivateMaxRatio: 1.0, PrivateMaxMinutes: 4320, PrivateDownloadAll: true},
 		Net:               Net{ListenHost: "0.0.0.0", ListenPort: 7001, BTPort: 42069, DHT: true, MaxConns: 200, DownKbps: 0, UpKbps: 0, EncryptHeaders: false, IPv6: true, UTP: true, DisconnectTimeoutSec: 0},
 		Trackers:          Trackers{List: append([]string(nil), DefaultTrackers...)},
 		Limits:            Limits{MaxActiveTorrents: 8},
@@ -186,6 +197,13 @@ type TorrentRecord struct {
 	// grace window elapses (unix seconds; 0 = not pending). Re-adding the torrent
 	// clears it (the returning viewer resumes from the retained files).
 	PendingDeleteAt int64 `json:"pendingDeleteAt"`
+	// Seeding marks a torrent that keeps sharing after playback (keepSeed
+	// rule, private auto-seed or Share back): it is resumed on start whatever
+	// its targets, including unlimited ones. Older records rely on the targets.
+	Seeding bool `json:"seeding,omitempty"`
+	// ShareBack marks a torrent shared by Settings -> Sharing -> Share back
+	// rather than by a rule or the private auto-seed (decision 0001).
+	ShareBack bool `json:"shareBack,omitempty"`
 }
 
 // Store is the bbolt-backed config + state store. Safe for concurrent use.
@@ -331,6 +349,32 @@ func (s *Store) GetTorrent(hash string) (TorrentRecord, bool) {
 		return nil
 	})
 	return r, found
+}
+
+// UpdateTorrent applies fn to the stored record of hash inside one write
+// transaction, so concurrent updates of different fields do not overwrite each
+// other. It reports false, changing nothing, when there is no such record.
+func (s *Store) UpdateTorrent(hash string, fn func(*TorrentRecord)) (bool, error) {
+	found := false
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bTorrents)
+		raw := b.Get([]byte(hash))
+		if raw == nil {
+			return nil
+		}
+		var r TorrentRecord
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return err
+		}
+		fn(&r)
+		out, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		found = true
+		return b.Put([]byte(hash), out)
+	})
+	return found && err == nil, err
 }
 
 // DeleteTorrent removes a torrent record.

@@ -80,9 +80,12 @@ type Info struct {
 	AddedAt int64  `json:"addedAt"`
 
 	// mode & rule at a glance (SPEC §11b)
-	Kind              string         `json:"kind"` // "stream" | "seeding"
-	Private           bool           `json:"private"`
-	KeepSeed          bool           `json:"keepSeed"`
+	Kind     string `json:"kind"` // "stream" | "seeding"
+	Private  bool   `json:"private"`
+	KeepSeed bool   `json:"keepSeed"`
+	// ShareBack: kept sharing by Settings -> Sharing -> Share back, a choice
+	// of the owner rather than a tracker obligation, so a client may end it.
+	ShareBack         bool           `json:"shareBack,omitempty"`
 	SeedTargetRatio   float64        `json:"seedTargetRatio"`
 	SeedTargetMinutes int            `json:"seedTargetMinutes"`
 	SeedElapsedMin    int            `json:"seedElapsedMin"`
@@ -110,6 +113,13 @@ type managed struct {
 	sRatio   float64
 	sMinutes int
 	private  bool
+	// downloadAll makes a keepSeed torrent fetch the whole content once idle;
+	// without it the torrent shares only the pieces it already has.
+	downloadAll bool
+	// shareBack: keepSeed set by Settings -> Sharing -> Share back. Unlike a
+	// rule or a private torrent it stays subject to the active-torrent limit
+	// and the disconnect timeout, which bound how many torrents keep sharing.
+	shareBack bool
 
 	mu          sync.Mutex
 	readers     int
@@ -436,10 +446,18 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 	if isPrivate {
 		dropAddedTrackers(t, spec, addedTrackers)
 	}
+	shareBack := false
+	if rec, ok := e.store.GetTorrent(t.InfoHash().HexString()); ok && rec.ShareBack && !dec.KeepSeed && cfg.Seed.Enabled {
+		// Still sharing what was played (Share back): carry on after a restart.
+		dec.KeepSeed, dec.DownloadAll = true, false
+		dec.SeedRatio, dec.SeedMinutes = cfg.Seed.MaxRatio, cfg.Seed.MaxMinutes
+		shareBack = true
+	}
 	if isPrivate && cfg.Seed.PrivateAuto && !dec.KeepSeed {
 		dec.KeepSeed = true
 		dec.SeedRatio = cfg.Seed.PrivateMaxRatio
 		dec.SeedMinutes = cfg.Seed.PrivateMaxMinutes
+		dec.DownloadAll = cfg.Seed.PrivateDownloadAll
 	}
 	// Seeding needs persisted pieces; if we landed in RAM, re-add on disk. Only
 	// metadata has been fetched so far, so re-adding is cheap.
@@ -483,7 +501,7 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 		t: t, hash: hash, link: link, mode: mode,
 		addedAt: time.Now(), lastSampleT: time.Now(),
 		keepSeed: dec.KeepSeed, sRatio: dec.SeedRatio, sMinutes: dec.SeedMinutes,
-		private: isPrivate,
+		downloadAll: dec.DownloadAll, shareBack: shareBack, private: isPrivate,
 	}
 	// Carry forward persisted ratio accounting so restarts don't reset progress
 	// toward the seed target (SPEC §8).
@@ -491,6 +509,11 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 		m.baseUp, m.baseDown = rec.BytesUp, rec.BytesDown
 		if rec.SeedStartedAt > 0 {
 			m.seedStartedAt = time.Unix(rec.SeedStartedAt, 0)
+		}
+		// A torrent sharing only what was played counts its time from the last
+		// playback, which must survive a restart.
+		if m.keepSeed && !m.downloadAll && rec.LastPlayedAt > 0 {
+			m.played = time.Unix(rec.LastPlayedAt, 0)
 		}
 	}
 
@@ -511,17 +534,29 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 	// e.mu held forever. net/http recovers the panic and only that request dies,
 	// but every later List/Get/Add/stream blocks on the orphaned lock — the whole
 	// server goes silent while the container still looks healthy.
+	var evicted []evictedTorrent
 	func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		e.managed[hash] = m
-		e.enforceActiveLimitLocked(cfg.Limits.MaxActiveTorrents)
+		evicted = e.enforceActiveLimitLocked(cfg.Limits, hash)
 	}()
+	for _, v := range evicted {
+		// Own goroutine: disposal takes the victim's per-hash lock, and this Add
+		// holds another one.
+		go e.disposeEvicted(v)
+	}
 
+	lastPlayed := int64(0)
+	if rec, ok := e.store.GetTorrent(hash); ok {
+		lastPlayed = rec.LastPlayedAt
+	}
 	_ = e.store.SaveTorrent(config.TorrentRecord{
 		Hash: hash, Link: recordLink(e.store, hash, link), Name: t.Name(), AddedAt: m.addedAt.Unix(),
-		StorageMode: mode, SeedUntilRatio: dec.SeedRatio, SeedUntilMinutes: dec.SeedMinutes,
+		LastPlayedAt: lastPlayed,
+		StorageMode:  mode, SeedUntilRatio: dec.SeedRatio, SeedUntilMinutes: dec.SeedMinutes,
 		BytesUp: m.baseUp, BytesDown: m.baseDown, SeedStartedAt: rec0(m.seedStartedAt),
+		Seeding: dec.KeepSeed, ShareBack: shareBack,
 	})
 
 	return &AddResult{Hash: hash, Name: t.Name(), Files: files, Playable: playable, Warnings: warnings}, nil
@@ -553,30 +588,65 @@ func rec0(t time.Time) int64 {
 	return t.Unix()
 }
 
-// enforceActiveLimitLocked drops the oldest idle torrent past the cap (SPEC §6.3).
-func (e *Engine) enforceActiveLimitLocked(max int) {
-	if len(e.managed) <= max {
-		return
-	}
+// evictedTorrent is a torrent the active-torrent limit dropped, waiting for the
+// same disk clean-up as a normal release.
+type evictedTorrent struct {
+	m       *managed
+	disk    bool
+	private bool
+}
+
+// enforceActiveLimitLocked drops the oldest idle torrents past the cap (SPEC
+// §6.3) and returns them: the caller disposes of their files with
+// disposeEvicted once e.mu is released. The cap is for playback (decision
+// 0001): a torrent that only seeds (keepSeed or Share back, no reader) takes
+// no slot unless lim.CountSeeding is on. Then idle playback torrents go
+// first and Share back ones after them. A torrent being played, one seeding
+// by a rule or as a private torrent, and keep (the torrent being added) are
+// never evicted: when they alone fill the cap, it is exceeded.
+func (e *Engine) enforceActiveLimitLocked(lim config.Limits, keep string) []evictedTorrent {
 	type cand struct {
 		hash string
+		tier int // 0: idle playback torrent, 1: idle Share back torrent
 		when time.Time
 	}
 	var idle []cand
+	used := 0
 	for h, m := range e.managed {
 		m.mu.Lock()
-		busy := m.readers > 0 || m.keepSeed
+		playing := m.readers > 0
+		seedOnly := m.keepSeed && !playing
+		tier := -1
+		switch {
+		case playing || h == keep:
+		case !m.keepSeed:
+			tier = 0
+		case m.shareBack && lim.CountSeeding:
+			tier = 1
+		}
 		last := m.played
 		if last.IsZero() {
 			last = m.addedAt
 		}
 		m.mu.Unlock()
-		if !busy {
-			idle = append(idle, cand{h, last})
+		if !seedOnly || lim.CountSeeding {
+			used++
+		}
+		if tier >= 0 {
+			idle = append(idle, cand{h, tier, last})
 		}
 	}
-	sort.Slice(idle, func(i, j int) bool { return idle[i].when.Before(idle[j].when) })
-	for len(e.managed) > max && len(idle) > 0 {
+	if used <= lim.MaxActiveTorrents {
+		return nil
+	}
+	sort.Slice(idle, func(i, j int) bool {
+		if idle[i].tier != idle[j].tier {
+			return idle[i].tier < idle[j].tier
+		}
+		return idle[i].when.Before(idle[j].when)
+	})
+	var evicted []evictedTorrent
+	for ; used > lim.MaxActiveTorrents && len(idle) > 0; used-- {
 		victim := idle[0]
 		idle = idle[1:]
 		if m, ok := e.managed[victim.hash]; ok {
@@ -584,7 +654,35 @@ func (e *Engine) enforceActiveLimitLocked(max int) {
 			// dropManaged's idempotency is what keeps this safe.
 			e.dropManaged(m)
 			delete(e.managed, victim.hash)
+			evicted = append(evicted, evictedTorrent{m: m, disk: m.mode == "disk", private: m.private})
 		}
+	}
+	if used > lim.MaxActiveTorrents {
+		log.Printf("active limit: %d active torrents over the limit of %d; none can be released (playing or seeding)",
+			used, lim.MaxActiveTorrents)
+	}
+	return evicted
+}
+
+// disposeEvicted gives a torrent dropped by the active-torrent limit the disk
+// clean-up a release would: private content is deleted, public content waits
+// for the grace window. It used to stay on disk with nothing to delete it.
+func (e *Engine) disposeEvicted(v evictedTorrent) {
+	if !v.disk || !e.store.Get().Disk.DeleteAfterPlayback || e.closed.Load() {
+		return
+	}
+	unlock := e.lockHash(v.m.hash)
+	defer unlock()
+	e.mu.Lock()
+	_, active := e.managed[v.m.hash]
+	e.mu.Unlock()
+	if active {
+		return // a newer session owns the hash and its files
+	}
+	if v.private {
+		e.deleteLocked(v.m.hash, true)
+	} else {
+		e.markPendingDelete(v.m.hash)
 	}
 }
 
@@ -677,8 +775,8 @@ func (e *Engine) infoOf(m *managed) *Info {
 		clients = append(clients, c)
 	}
 	elapsed := 0
-	if !m.seedStartedAt.IsZero() {
-		elapsed = int(time.Since(m.seedStartedAt).Minutes())
+	if start := m.seedClockLocked(); !start.IsZero() {
+		elapsed = int(time.Since(start).Minutes())
 	}
 	m.mu.Unlock()
 
@@ -690,10 +788,23 @@ func (e *Engine) infoOf(m *managed) *Info {
 	return &Info{
 		Hash: m.hash, Name: m.t.Name(), SizeB: m.t.Length(),
 		Files: files, Stats: e.statsOf(m), Mode: m.mode, AddedAt: m.addedAt.Unix(),
-		Kind: kind, Private: m.private, KeepSeed: m.keepSeed,
+		Kind: kind, Private: m.private, KeepSeed: m.keepSeed, ShareBack: m.shareBack,
 		SeedTargetRatio: m.sRatio, SeedTargetMinutes: m.sMinutes, SeedElapsedMin: elapsed,
 		Clients: clients, Peers: peersOf(m.t), Trackers: trackerHosts(m.t),
 	}
+}
+
+// seedClockLocked is when the seed time target started counting: when the
+// whole content was downloaded, or, for a torrent sharing only what was played,
+// the last playback (its add time if it was never played). Caller holds m.mu.
+func (m *managed) seedClockLocked() time.Time {
+	if m.downloadAll {
+		return m.seedStartedAt
+	}
+	if !m.played.IsZero() {
+		return m.played
+	}
+	return m.addedAt
 }
 
 // peersOf snapshots the currently connected peers for the sources view.
@@ -825,6 +936,7 @@ func (e *Engine) Drop(hash string) error {
 		return nil
 	}
 	e.dropManaged(m)
+	e.endShareBack(m)
 	return nil
 }
 

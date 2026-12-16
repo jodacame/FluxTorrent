@@ -279,7 +279,12 @@ func (e *Engine) releaseReader(m *managed) {
 	}
 	last := m.readers == 0
 	var gen uint64
+	var endedAt time.Time
 	if last {
+		// The playback ends now: Share back and partial seeding count their
+		// time from here, not from when the stream opened (decision 0001).
+		endedAt = time.Now()
+		m.played = endedAt
 		m.cancelReleaseLocked()
 		gen = m.releaseGen
 		if delay > 0 {
@@ -287,6 +292,10 @@ func (e *Engine) releaseReader(m *managed) {
 		}
 	}
 	m.mu.Unlock()
+	if last {
+		e.notePlayed(m.hash, endedAt)
+		e.startShareBack(m)
+	}
 	if last && delay <= 0 {
 		e.release(m, gen)
 	}
