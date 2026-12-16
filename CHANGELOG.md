@@ -9,6 +9,8 @@ change in behaviour until you turn something on.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
 ### Added
 
 - **Download complete to share** (Settings → Sharing → Private torrents, on by
@@ -40,6 +42,11 @@ change in behaviour until you turn something on.
   after a restart.
 - The disconnect timeout help said seeding torrents were excluded; it now says
   which ones are.
+- A torrent being added could be released at once when the limit was full of
+  torrents that cannot be released (playing or seeding); the limit is now
+  exceeded and logged instead.
+- Saving settings from a client that does not know a newer option no longer
+  resets that option.
 
 ## [0.4.1] - 2026-12-10
 
@@ -128,6 +135,7 @@ change in behaviour until you turn something on.
 See the [GitHub releases](https://github.com/jodacame/FluxTorrent/releases)
 for v0.3.0 and before.
 
-[Unreleased]: https://github.com/jodacame/FluxTorrent/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/jodacame/FluxTorrent/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/jodacame/FluxTorrent/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/jodacame/FluxTorrent/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/jodacame/FluxTorrent/compare/v0.3.0...v0.4.0
