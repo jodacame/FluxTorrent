@@ -18,6 +18,10 @@ change in behaviour until you turn something on.
 - **Share back limits**: "Share until ratio" and "Share for (days)" under
   Share back. Time counts from the last playback; 0 keeps today's behaviour
   (no end). Share back now continues after a restart.
+- **Count sharing torrents in the limit** (Settings → Max active torrents, off
+  by default): makes torrents that only share count toward the limit, so one
+  cap covers everything. Share back ones are released after idle torrents for
+  watching; torrents shared by a rule or a private tracker never are.
 
 ### Fixed
 

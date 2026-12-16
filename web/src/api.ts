@@ -80,7 +80,7 @@ export interface Settings {
     disconnectTimeoutSec: number;
   };
   trackers: { autoAdd: boolean; list: string[] };
-  limits: { maxActiveTorrents: number };
+  limits: { maxActiveTorrents: number; countSeeding?: boolean };
   compressed: { reject: boolean };
   disk: {
     maxGB: number;

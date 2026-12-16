@@ -539,7 +539,7 @@ func (e *Engine) Add(ctx context.Context, link string) (*AddResult, error) {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		e.managed[hash] = m
-		evicted = e.enforceActiveLimitLocked(cfg.Limits.MaxActiveTorrents)
+		evicted = e.enforceActiveLimitLocked(cfg.Limits, hash)
 	}()
 	for _, v := range evicted {
 		// Own goroutine: disposal takes the victim's per-hash lock, and this Add
@@ -598,38 +598,55 @@ type evictedTorrent struct {
 
 // enforceActiveLimitLocked drops the oldest idle torrents past the cap (SPEC
 // §6.3) and returns them: the caller disposes of their files with
-// disposeEvicted once e.mu is released. The cap is for playback: a torrent
-// that only seeds (keepSeed or Share back, no reader) neither takes a slot nor
-// is evicted; its own targets end it (decision 0001).
-func (e *Engine) enforceActiveLimitLocked(max int) []evictedTorrent {
+// disposeEvicted once e.mu is released. The cap is for playback (decision
+// 0001): a torrent that only seeds (keepSeed or Share back, no reader) takes
+// no slot unless lim.CountSeeding is on. Then idle playback torrents go
+// first and Share back ones after them. A torrent being played, one seeding
+// by a rule or as a private torrent, and keep (the torrent being added) are
+// never evicted: when they alone fill the cap, it is exceeded.
+func (e *Engine) enforceActiveLimitLocked(lim config.Limits, keep string) []evictedTorrent {
 	type cand struct {
 		hash string
+		tier int // 0: idle playback torrent, 1: idle Share back torrent
 		when time.Time
 	}
 	var idle []cand
 	used := 0
 	for h, m := range e.managed {
 		m.mu.Lock()
-		seedOnly := m.keepSeed && m.readers == 0
-		evictable := !m.keepSeed && m.readers == 0
+		playing := m.readers > 0
+		seedOnly := m.keepSeed && !playing
+		tier := -1
+		switch {
+		case playing || h == keep:
+		case !m.keepSeed:
+			tier = 0
+		case m.shareBack && lim.CountSeeding:
+			tier = 1
+		}
 		last := m.played
 		if last.IsZero() {
 			last = m.addedAt
 		}
 		m.mu.Unlock()
-		if !seedOnly {
+		if !seedOnly || lim.CountSeeding {
 			used++
 		}
-		if evictable {
-			idle = append(idle, cand{h, last})
+		if tier >= 0 {
+			idle = append(idle, cand{h, tier, last})
 		}
 	}
-	if used <= max {
+	if used <= lim.MaxActiveTorrents {
 		return nil
 	}
-	sort.Slice(idle, func(i, j int) bool { return idle[i].when.Before(idle[j].when) })
+	sort.Slice(idle, func(i, j int) bool {
+		if idle[i].tier != idle[j].tier {
+			return idle[i].tier < idle[j].tier
+		}
+		return idle[i].when.Before(idle[j].when)
+	})
 	var evicted []evictedTorrent
-	for ; used > max && len(idle) > 0; used-- {
+	for ; used > lim.MaxActiveTorrents && len(idle) > 0; used-- {
 		victim := idle[0]
 		idle = idle[1:]
 		if m, ok := e.managed[victim.hash]; ok {
@@ -639,6 +656,10 @@ func (e *Engine) enforceActiveLimitLocked(max int) []evictedTorrent {
 			delete(e.managed, victim.hash)
 			evicted = append(evicted, evictedTorrent{m: m, disk: m.mode == "disk", private: m.private})
 		}
+	}
+	if used > lim.MaxActiveTorrents {
+		log.Printf("active limit: %d active torrents over the limit of %d; none can be released (playing or seeding)",
+			used, lim.MaxActiveTorrents)
 	}
 	return evicted
 }

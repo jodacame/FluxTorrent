@@ -156,7 +156,7 @@ func TestAddDropChurnDoesNotPanic(t *testing.T) {
 		defer wg.Done()
 		for n := 0; n < 150; n++ {
 			eng.mu.Lock()
-			eng.enforceActiveLimitLocked(0) // force every idle torrent out
+			eng.enforceActiveLimitLocked(config.Limits{}, "") // force every idle torrent out
 			eng.mu.Unlock()
 		}
 	}()

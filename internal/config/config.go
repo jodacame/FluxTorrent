@@ -73,6 +73,10 @@ type Trackers struct {
 // Limits settings (SPEC §6.3).
 type Limits struct {
 	MaxActiveTorrents int `json:"maxActiveTorrents"`
+	// CountSeeding makes torrents that only seed count toward
+	// MaxActiveTorrents. Off (default), the limit is for playback only
+	// (decision 0001).
+	CountSeeding bool `json:"countSeeding,omitempty"`
 }
 
 // Compressed-release handling (SPEC §6.5).

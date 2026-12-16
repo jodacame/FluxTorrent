@@ -344,3 +344,66 @@ func testSeedOnlyTakesNoSlot(t *testing.T, s *seeded) {
 		t.Fatal("the limit did not evict the oldest idle playback torrent")
 	}
 }
+
+// With "count sharing torrents" on, a torrent that only seeds takes a slot.
+// Past the limit idle playback torrents go first, then Share back ones; a
+// torrent seeding by a rule (or as a private one) is never evicted, and the
+// torrent being added never evicts itself.
+func TestCountSeedingMakesSharingTorrentsTakeASlot(t *testing.T) {
+	counting := func(c *config.Settings) {
+		c.Limits.MaxActiveTorrents, c.Limits.CountSeeding = 1, true
+	}
+	t.Run("share back is evicted after playback torrents", func(t *testing.T) {
+		s := newSeeded(t, func(c *config.Settings) {
+			shareBack(0, 60)(c)
+			counting(c)
+			c.Limits.MaxActiveTorrents = 2
+		})
+		s.play(t)
+		m := s.managed(t, s.hash)
+		eventually(t, 5*time.Second, "share back started", func() bool {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return m.shareBack
+		})
+		first := addServed(t, s.eng, "first.mkv", false)
+		if !s.active() || !isActive(s.eng, first) {
+			t.Fatal("two torrents evicted under a limit of two")
+		}
+		second := addServed(t, s.eng, "second.mkv", false)
+		if !s.active() || isActive(s.eng, first) || !isActive(s.eng, second) {
+			t.Fatal("the idle playback torrent must go before the Share back one")
+		}
+		// Down to one slot: the playback torrent goes, then Share back.
+		cfg := s.eng.store.Get()
+		cfg.Limits.MaxActiveTorrents = 1
+		if err := s.eng.store.Put(cfg); err != nil {
+			t.Fatal(err)
+		}
+		third := addServed(t, s.eng, "third.mkv", false)
+		if s.active() || isActive(s.eng, second) || !isActive(s.eng, third) {
+			t.Fatalf("share back active=%v second=%v third=%v",
+				s.active(), isActive(s.eng, second), isActive(s.eng, third))
+		}
+	})
+	t.Run("keepSeed rule is never evicted and the new torrent stays", func(t *testing.T) {
+		var r config.Rule
+		r.Match.Field, r.Match.Op, r.Match.Value = "name", "contains", "movie"
+		r.Action, r.Seed = "keepSeed", &config.SeedTarget{MaxRatio: 5}
+		s := newSeededWithRules(t, []config.Rule{r}, func(c *config.Settings) {
+			c.Cache.Mode = "disk"
+			counting(c)
+		})
+		first := addServed(t, s.eng, "first.mkv", false)
+		if !s.active() {
+			t.Fatal("the limit evicted a torrent seeding by a rule")
+		}
+		if !isActive(s.eng, first) {
+			t.Fatal("the torrent being added evicted itself")
+		}
+		second := addServed(t, s.eng, "second.mkv", false)
+		if !s.active() || isActive(s.eng, first) || !isActive(s.eng, second) {
+			t.Fatal("the limit did not evict the oldest idle playback torrent")
+		}
+	})
+}

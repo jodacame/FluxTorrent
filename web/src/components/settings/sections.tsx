@@ -211,7 +211,9 @@ export function PlaybackSection({ s, set }: SectionProps) {
           zeroLabel={t("settings.releaseAtOnce")}
           value={s.releaseDelaySec} onChange={(releaseDelaySec) => set({ ...s, releaseDelaySec })} />
         <NumberField label={t("settings.maxActive")} help={t("settings.maxActiveHelp")} min={1}
-          value={s.limits.maxActiveTorrents} onChange={(maxActiveTorrents) => set({ ...s, limits: { maxActiveTorrents } })} />
+          value={s.limits.maxActiveTorrents} onChange={(maxActiveTorrents) => set({ ...s, limits: { ...s.limits, maxActiveTorrents } })} />
+        <SwitchField label={t("settings.countSeeding")} help={t("settings.countSeedingHelp")}
+          value={!!s.limits.countSeeding} onChange={(countSeeding) => set({ ...s, limits: { ...s.limits, countSeeding } })} />
       </SettingsCard>
 
       <SettingsCard title={t("card.releases")}>

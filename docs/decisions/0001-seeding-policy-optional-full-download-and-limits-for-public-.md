@@ -62,7 +62,11 @@ Separate the two questions and reuse one seeding mechanism for every path:
 3. **Seeding survives restarts and limits.** A seeding torrent (any path) is
    persisted with an explicit flag and resumed on start, including unlimited
    targets. Torrents that only seed do not take the active-torrent slots meant
-   for playback, and every disposal goes through `retire()`.
+   for playback, and every disposal goes through `retire()`. A switch
+   (`limits.countSeeding`, off by default) makes them count for owners who want
+   one cap on everything: idle playback torrents are released first, then
+   Share back ones; a playing torrent, one seeding by a rule or as a private
+   torrent, and the torrent being added are never released.
 4. **Rules stay as they are** otherwise: evaluated before metadata, same
    fields and actions. Matching on public/private is out of scope.
 
