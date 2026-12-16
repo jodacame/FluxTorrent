@@ -598,32 +598,38 @@ type evictedTorrent struct {
 
 // enforceActiveLimitLocked drops the oldest idle torrents past the cap (SPEC
 // §6.3) and returns them: the caller disposes of their files with
-// disposeEvicted once e.mu is released. Torrents seeding by a rule or as a
-// private torrent are never evicted; Share back ones are, oldest first.
+// disposeEvicted once e.mu is released. The cap is for playback: a torrent
+// that only seeds (keepSeed or Share back, no reader) neither takes a slot nor
+// is evicted; its own targets end it (decision 0001).
 func (e *Engine) enforceActiveLimitLocked(max int) []evictedTorrent {
-	if len(e.managed) <= max {
-		return nil
-	}
 	type cand struct {
 		hash string
 		when time.Time
 	}
 	var idle []cand
+	used := 0
 	for h, m := range e.managed {
 		m.mu.Lock()
-		busy := m.readers > 0 || (m.keepSeed && !m.shareBack)
+		seedOnly := m.keepSeed && m.readers == 0
+		evictable := !m.keepSeed && m.readers == 0
 		last := m.played
 		if last.IsZero() {
 			last = m.addedAt
 		}
 		m.mu.Unlock()
-		if !busy {
+		if !seedOnly {
+			used++
+		}
+		if evictable {
 			idle = append(idle, cand{h, last})
 		}
 	}
+	if used <= max {
+		return nil
+	}
 	sort.Slice(idle, func(i, j int) bool { return idle[i].when.Before(idle[j].when) })
 	var evicted []evictedTorrent
-	for len(e.managed) > max && len(idle) > 0 {
+	for ; used > max && len(idle) > 0; used-- {
 		victim := idle[0]
 		idle = idle[1:]
 		if m, ok := e.managed[victim.hash]; ok {
@@ -641,7 +647,6 @@ func (e *Engine) enforceActiveLimitLocked(max int) []evictedTorrent {
 // clean-up a release would: private content is deleted, public content waits
 // for the grace window. It used to stay on disk with nothing to delete it.
 func (e *Engine) disposeEvicted(v evictedTorrent) {
-	e.endShareBack(v.m)
 	if !v.disk || !e.store.Get().Disk.DeleteAfterPlayback || e.closed.Load() {
 		return
 	}

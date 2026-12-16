@@ -183,7 +183,7 @@ export const es: Dict = {
   "settings.releaseDelayHelp": "Los reproductores se reconectan al saltar o pausar. Mantener el torrent cargado este tiempo lo hace instantáneo. La limpieza tras reproducir espera a que pase.",
   "settings.releaseAtOnce": "Liberar al instante",
   "settings.maxActive": "Torrents activos máx.",
-  "settings.maxActiveHelp": "El más antiguo inactivo se libera al superar este límite. Los que comparte Compartir de vuelta también cuentan: súbelo si compartes muchos.",
+  "settings.maxActiveHelp": "El más antiguo inactivo se libera al superar este límite. Solo cuentan los torrents para ver: los que solo están compartiendo no ocupan lugar.",
   "settings.rejectCompressed": "Rechazar comprimidos",
   "settings.rejectCompressedHelp": "Descarta releases RAR/ZIP que no se pueden reproducir.",
   "settings.diskMaxGB": "Límite de disco",

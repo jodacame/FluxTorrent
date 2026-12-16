@@ -24,6 +24,9 @@ change in behaviour until you turn something on.
 - A torrent dropped by the max active torrents limit left its files on disk
   with nothing to delete them; it now gets the normal clean-up (safety window
   for public torrents, immediate delete for private ones).
+- A seeding torrent (keepSeed rule, private torrent or Share back) took a
+  place in the max active torrents limit and could push out a torrent you
+  were about to watch. Torrents that only share no longer count.
 - A seeding torrent with unlimited ratio and time (0 and 0) was not resumed
   after a restart.
 - The disconnect timeout help said seeding torrents were excluded; it now says

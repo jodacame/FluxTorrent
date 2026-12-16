@@ -182,7 +182,7 @@ export const en: Dict = {
   "settings.releaseDelayHelp": "Players reconnect when you seek or pause. Keeping the torrent loaded for this time makes that instant. Clean-up after playback waits for it.",
   "settings.releaseAtOnce": "Release at once",
   "settings.maxActive": "Max active torrents",
-  "settings.maxActiveHelp": "The oldest idle one is released past this limit. Torrents shared by Share back count too: raise it if you share many.",
+  "settings.maxActiveHelp": "The oldest idle one is released past this limit. Only torrents for watching count: torrents that are only sharing do not take a place.",
   "settings.rejectCompressed": "Reject compressed",
   "settings.rejectCompressedHelp": "Discards RAR/ZIP releases that can't be played.",
   "settings.diskMaxGB": "Disk limit",

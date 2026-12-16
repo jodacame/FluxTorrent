@@ -45,13 +45,23 @@ func newTestEngine(t *testing.T) *Engine {
 // Add resolves it without peers — the offline stand-in for an indexer link.
 func serveTorrent(t *testing.T) string {
 	t.Helper()
+	return serveTorrentAs(t, "movie.mkv", false)
+}
+
+// serveTorrentAs is serveTorrent for a file of the given name, public or
+// private (BEP27).
+func serveTorrentAs(t *testing.T, name string, private bool) string {
+	t.Helper()
 	dir := t.TempDir()
-	payload := filepath.Join(dir, "movie.mkv")
+	payload := filepath.Join(dir, name)
 	if err := os.WriteFile(payload, make([]byte, 512<<10), 0o600); err != nil {
 		t.Fatalf("write payload: %v", err)
 	}
 
 	info := metainfo.Info{PieceLength: 256 << 10}
+	if private {
+		info.Private = &private
+	}
 	if err := info.BuildFromFilePath(payload); err != nil {
 		t.Fatalf("build info: %v", err)
 	}

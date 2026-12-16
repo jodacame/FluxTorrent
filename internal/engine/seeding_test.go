@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -246,5 +247,100 @@ func TestShareBackClockStartsWhenPlaybackEnds(t *testing.T) {
 	s.eng.enforceSeeding()
 	if !s.active() {
 		t.Fatal("retired right after a playback longer than the 60 min limit")
+	}
+}
+
+// addServed adds a served torrent named name and returns its hash.
+func addServed(t *testing.T, eng *Engine, name string, private bool) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res, err := eng.Add(ctx, serveTorrentAs(t, name, private))
+	if err != nil {
+		t.Fatalf("add %s: %v", name, err)
+	}
+	return res.Hash
+}
+
+func isActive(eng *Engine, hash string) bool {
+	_, ok := eng.Get(hash)
+	return ok
+}
+
+// A private torrent dropped by the active-torrent limit is deleted at once,
+// record and files, as a private release is (its tracker served the window).
+func TestActiveLimitEvictionDeletesPrivateContent(t *testing.T) {
+	eng := newTestEngine(t)
+	cfg := eng.store.Get()
+	cfg.Cache.Mode = "disk"
+	cfg.Disk.DeleteAfterPlayback = true
+	cfg.Limits.MaxActiveTorrents = 1
+	cfg.Seed.PrivateAuto = false // no keepSeed: the private torrent is evictable
+	if err := eng.store.Put(cfg); err != nil {
+		t.Fatal(err)
+	}
+	private := addServed(t, eng, "private.mkv", true)
+	path, ok := eng.safeDataPath("private.mkv")
+	if !ok {
+		t.Fatal("no data path for the private torrent")
+	}
+	if err := os.WriteFile(path, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	addServed(t, eng, "public.mkv", false)
+	if isActive(eng, private) {
+		t.Fatal("the oldest idle torrent was not evicted")
+	}
+	eventually(t, 5*time.Second, "private record and files deleted", func() bool {
+		_, rec := eng.store.GetTorrent(private)
+		_, err := os.Stat(path)
+		return !rec && os.IsNotExist(err)
+	})
+}
+
+// The active-torrent limit is for playback: a torrent that only seeds (by a
+// keepSeed rule or by Share back) takes no slot and is never evicted, while
+// idle playback torrents still are (decision 0001).
+func TestSeedOnlyTorrentsTakeNoActiveSlot(t *testing.T) {
+	limit := func(c *config.Settings) { c.Limits.MaxActiveTorrents = 1 }
+	t.Run("keepSeed rule", func(t *testing.T) {
+		var r config.Rule
+		r.Match.Field, r.Match.Op, r.Match.Value = "name", "contains", "movie"
+		r.Action, r.Seed = "keepSeed", &config.SeedTarget{MaxRatio: 5}
+		s := newSeededWithRules(t, []config.Rule{r}, func(c *config.Settings) {
+			c.Cache.Mode = "disk"
+			limit(c)
+		})
+		testSeedOnlyTakesNoSlot(t, s)
+	})
+	t.Run("share back", func(t *testing.T) {
+		s := newSeeded(t, func(c *config.Settings) {
+			shareBack(0, 60)(c)
+			limit(c)
+		})
+		s.play(t)
+		m := s.managed(t, s.hash)
+		eventually(t, 5*time.Second, "share back started", func() bool {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return m.shareBack
+		})
+		testSeedOnlyTakesNoSlot(t, s)
+	})
+}
+
+func testSeedOnlyTakesNoSlot(t *testing.T, s *seeded) {
+	t.Helper()
+	first := addServed(t, s.eng, "first.mkv", false)
+	if !s.active() || !isActive(s.eng, first) {
+		t.Fatal("a seeding torrent took the only playback slot")
+	}
+	second := addServed(t, s.eng, "second.mkv", false)
+	if !s.active() {
+		t.Fatal("the active-torrent limit evicted a seeding torrent")
+	}
+	if isActive(s.eng, first) || !isActive(s.eng, second) {
+		t.Fatal("the limit did not evict the oldest idle playback torrent")
 	}
 }
