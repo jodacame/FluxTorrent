@@ -37,4 +37,10 @@ COPY --from=build /out/fluxtorrent /usr/local/bin/fluxtorrent
 EXPOSE 7001 42069
 ENV FT_CONFIG_DIR=/config FT_LISTEN_HOST=0.0.0.0 FT_LISTEN_PORT=7001
 VOLUME ["/config", "/downloads"]
+# Lets `docker ps`, compose and tools such as deunhealth see whether the server
+# answers. /api/health is public even with a password or strict mode, and a
+# request from inside the container is loopback, which the network allow-list
+# always admits. Shell form so the port follows FT_LISTEN_PORT at run time.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO /dev/null "http://127.0.0.1:${FT_LISTEN_PORT:-7001}/api/health" || exit 1
 ENTRYPOINT ["/usr/local/bin/fluxtorrent"]

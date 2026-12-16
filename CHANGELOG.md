@@ -22,6 +22,11 @@ change in behaviour until you turn something on.
   by default): makes torrents that only share count toward the limit, so one
   cap covers everything. Share back ones are released after idle torrents for
   watching; torrents shared by a rule or a private tracker never are.
+- The Docker image has a built-in healthcheck on `/api/health`, so
+  `docker run`, compose and tools such as deunhealth see whether the server
+  answers. It follows `FT_LISTEN_PORT` and keeps working with a password,
+  strict mode and a network allow-list. The shipped `docker-compose.yml` no
+  longer defines its own.
 
 ### Fixed
 
